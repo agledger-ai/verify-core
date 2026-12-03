@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **ML-DSA vault keys (NIST FIPS 204).** ML-DSA-44, -65 and -87 keys, published as SPKI, verify under COSE `alg` -48, -49 and -50: pure ML-DSA with an empty context over the `Sig_structure`. The algorithm is taken from the key, a header `alg` that differs is `alg-mismatch`, and the unsigned sentinel is all zeros at the parameter set's signature length. Each set carries a known-answer vector, so a Node.js build without ML-DSA reports `CHAIN_UNSUPPORTED_ALGORITHM` rather than a failed signature, including when it cannot load the key at all. Chain entries, checkpoints, key statements, read-log checkpoints and Receipts all take it; agent signatures and federation stay Ed25519.
+
 ## [2.3.0] - 2026-12-03
 
 Reads the exports and dumps of AGLedger Server 3.1.0. An embedded checkpoint and an announced issuer change appear only in a 3.1.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.

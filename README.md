@@ -4,7 +4,7 @@ The shared offline verification core for AGLedger audit chains. Decodes
 canonical **COSE_Sign1** envelopes (RFC 9052, tag 18) over in-toto v1
 Statement payloads, walks the per-record hash chain, and verifies the
 signature over each `Sig_structure` under the algorithm the verification key
-commits to (Ed25519 or ES256), with no Server, no database, and no network.
+commits to (Ed25519, ES256, or ML-DSA), with no Server, no database, and no network.
 
 Reads exports and dumps from an AGLedger Server 2.0 or later. For exports from a 1.x Server, use `npm i @agledger/verify-core@1.5.0`, the last release that reads them.
 
@@ -64,8 +64,9 @@ cannot turn a check off without a word.
 - **Signed chain-claim cross-check**: the chain position and linkage claimed in
   the COSE protected header match the row columns.
 - **Envelope signature**: over the reconstructed `Sig_structure`, against the
-  matched verification key, under the algorithm its SPKI commits to (Ed25519
-  or ES256; anything else fails closed as `CHAIN_UNSUPPORTED_ALGORITHM`).
+  matched verification key, under the algorithm its SPKI commits to (Ed25519,
+  ES256, or ML-DSA-44, -65 or -87; anything else fails closed as
+  `CHAIN_UNSUPPORTED_ALGORITHM`).
 - **Signed-kid binding**: the row's `signingKeyId` names the key the protected
   header signed. An entry that names a key but carries an all-zero signature
   fails `CHAIN_SIGNATURE_INVALID`.
@@ -493,6 +494,21 @@ an unverified chain is not a verified one. To actually verify an Ed25519 chain,
 re-run on a host without the restriction; the export and keys are portable and
 the verification is entirely offline, so all it needs is a second host.
 
+## Post-quantum signatures (ML-DSA)
+
+A vault key can be an ML-DSA key (NIST FIPS 204): ML-DSA-44, -65 or -87,
+published as SPKI, with COSE `alg` -48, -49 or -50. ML-DSA is a post-quantum
+signature algorithm, so a chain signed under it holds against a forger with a
+quantum computer, which Ed25519 and ES256 do not. Signatures are pure ML-DSA
+with an empty context over the same `Sig_structure`, and the unsigned sentinel
+is all zeros at the parameter set's signature length (2420, 3309 or 4627
+bytes). A chain can mix Ed25519 or ES256 history with ML-DSA history; each
+entry verifies under its own key.
+
+ML-DSA needs a Node.js build whose OpenSSL carries it. On one that does not,
+an ML-DSA chain is `CHAIN_UNSUPPORTED_ALGORITHM` (upgrade Node.js), never a
+signature failure, the same way an Ed25519 chain reads on a FIPS-locked host.
+
 ### Asking about an algorithm directly
 
 `CHAIN_UNSUPPORTED_ALGORITHM` covers two causes with different remedies (this
@@ -503,8 +519,9 @@ so a consumer writing its own report can ask about either:
 import { algorithmByName, runtimeCanCompute, describeUnsupportedAlgorithm } from '@agledger/verify-core';
 
 // runtimeCanCompute takes a KeyAlgorithm from this build's table, NOT a name
-// string. Look one up with algorithmByName ('Ed25519', 'ES256', 'ES384',
-// 'ES512', 'ES256K'); it returns null for anything else.
+// string. Look one up with algorithmByName ('Ed25519', 'ES256', 'ML-DSA-44',
+// 'ML-DSA-65', 'ML-DSA-87', 'ES384', 'ES512', 'ES256K'); it returns null for
+// anything else.
 const ed25519 = algorithmByName('Ed25519');
 if (ed25519 && !runtimeCanCompute(ed25519)) {
   console.warn('This host cannot verify Ed25519 chains.');

@@ -19,6 +19,7 @@
  * regression net that catches divergence.
  */
 import { createPublicKey, getFips, hash, verify } from 'node:crypto';
+import { ML_DSA_44_KAT, ML_DSA_65_KAT, ML_DSA_87_KAT } from './ml-dsa-kats.js';
 import { STRICT_CBOR_DECODE } from './cbor-strict.js';
 import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 
@@ -53,10 +54,10 @@ export interface KeyAlgorithm {
   coseAlgs: readonly number[];
   /** Raw signature length; also the length of the all-zero unsigned sentinel. */
   signatureLength: number;
-  /** Whether THIS build can compute the algorithm (Ed25519 and ES256 today). */
+  /** Whether THIS build can compute the algorithm (Ed25519, ES256 and ML-DSA today). */
   verifiable: boolean;
   /** Node `asymmetricKeyType` the key material must carry. */
-  nodeKeyType: 'ed25519' | 'ec';
+  nodeKeyType: 'ed25519' | 'ec' | 'ml-dsa-44' | 'ml-dsa-65' | 'ml-dsa-87';
   /** OpenSSL curve name from `asymmetricKeyDetails.namedCurve` (EC only). */
   namedCurve: string | null;
   /**
@@ -84,6 +85,12 @@ const KEY_ALGORITHMS: Record<string, KeyAlgorithm> = {
   'ec:secp384r1': Object.freeze({ name: 'ES384', coseAlgs: Object.freeze([-35]), signatureLength: 96, verifiable: false, nodeKeyType: 'ec', namedCurve: 'secp384r1', digest: null, dsaEncoding: null } as const),
   'ec:secp521r1': Object.freeze({ name: 'ES512', coseAlgs: Object.freeze([-36]), signatureLength: 132, verifiable: false, nodeKeyType: 'ec', namedCurve: 'secp521r1', digest: null, dsaEncoding: null } as const),
   'ec:secp256k1': Object.freeze({ name: 'ES256K', coseAlgs: Object.freeze([-47]), signatureLength: 64, verifiable: false, nodeKeyType: 'ec', namedCurve: 'secp256k1', digest: null, dsaEncoding: null } as const),
+  // ML-DSA (FIPS 204), pure, empty context, COSE labels from
+  // draft-ietf-cose-dilithium. The signature is over the Sig_structure itself,
+  // as with Ed25519, so the dispatch is the same `verify(null, ...)`.
+  'ml-dsa-44': Object.freeze({ name: 'ML-DSA-44', coseAlgs: Object.freeze([-48]), signatureLength: 2420, verifiable: true, nodeKeyType: 'ml-dsa-44', namedCurve: null, digest: null, dsaEncoding: null } as const),
+  'ml-dsa-65': Object.freeze({ name: 'ML-DSA-65', coseAlgs: Object.freeze([-49]), signatureLength: 3309, verifiable: true, nodeKeyType: 'ml-dsa-65', namedCurve: null, digest: null, dsaEncoding: null } as const),
+  'ml-dsa-87': Object.freeze({ name: 'ML-DSA-87', coseAlgs: Object.freeze([-50]), signatureLength: 4627, verifiable: true, nodeKeyType: 'ml-dsa-87', namedCurve: null, digest: null, dsaEncoding: null } as const),
 };
 
 /**
@@ -130,18 +137,44 @@ export function looksLikeEd25519Key(spkiDer: Uint8Array): boolean {
 }
 
 /**
+ * SPKI DER prefix and total length for each ML-DSA parameter set: SEQUENCE {
+ * SEQUENCE { OID 2.16.840.1.101.3.4.3.17/18/19 } BIT STRING { key } }, with
+ * no parameters, so every key of a set is these bytes followed by its raw key.
+ */
+const ML_DSA_SPKI: ReadonlyArray<{ table: string; prefix: Buffer; length: number }> = [
+  { table: 'ml-dsa-44', prefix: Buffer.from('30820532300b06096086480165030403110382052100', 'hex'), length: 1334 },
+  { table: 'ml-dsa-65', prefix: Buffer.from('308207b2300b0609608648016503040312038207a100', 'hex'), length: 1974 },
+  { table: 'ml-dsa-87', prefix: Buffer.from('30820a32300b060960864801650304031303820a2100', 'hex'), length: 2614 },
+];
+
+/**
+ * The table entry these bytes DECLARE by their SPKI structure, without asking
+ * node:crypto to load them: Ed25519 or an ML-DSA parameter set, else null.
+ * Same purpose as `looksLikeEd25519Key`, widened to every algorithm a host
+ * can refuse at load: a Node.js build without ML-DSA cannot load an ML-DSA
+ * key, and that must read as "not verified here", not as tamper.
+ */
+function declaredKeyAlgorithm(spkiDer: Uint8Array): KeyAlgorithm | null {
+  if (looksLikeEd25519Key(spkiDer)) return KEY_ALGORITHMS['ed25519'] ?? null;
+  const bytes = Buffer.from(spkiDer);
+  for (const { table, prefix, length } of ML_DSA_SPKI) {
+    if (bytes.length === length && bytes.subarray(0, prefix.length).equals(prefix)) return KEY_ALGORITHMS[table] ?? null;
+  }
+  return null;
+}
+
+/**
  * The narrow case where a key that would not LOAD must not read as tamper: the
- * bytes declare Ed25519 by OID and this host cannot compute Ed25519 at all.
+ * bytes declare Ed25519 or ML-DSA by OID and this host cannot compute it.
  *
  * Judged from the OID rather than from capability alone, so genuinely tampered
  * key material still reads as tamper on every host, and both verifiers agree on
  * garbage bytes. On a host that CAN compute Ed25519 this is always false, so an
  * unloadable key there stays a signature failure exactly as before.
  */
-function isRuntimeRefusedEd25519Key(publicKeyBase64: string): boolean {
-  const ed = KEY_ALGORITHMS['ed25519'];
-  if (!ed) return false;
-  return looksLikeEd25519Key(Buffer.from(publicKeyBase64, 'base64')) && !runtimeCanCompute(ed);
+function runtimeRefusedKey(publicKeyBase64: string): KeyAlgorithm | null {
+  const declared = declaredKeyAlgorithm(Buffer.from(publicKeyBase64, 'base64'));
+  return declared !== null && !runtimeCanCompute(declared) ? declared : null;
 }
 
 /** Small memo: a registry holds a handful of keys but chains hold millions of entries. */
@@ -302,6 +335,9 @@ const ALGORITHM_KATS = new Map<KeyAlgorithm, { spkiBase64: string; signatureBase
         'eQ8fKfXT5GuBUz7gueqcq9hTmzrJlSuaoF/ukCPtKJsxqrynVgIREn/XMPKbdSHp7wMyFOEAgmbVfoMDnR5x/Q==',
     },
   ],
+  [KEY_ALGORITHMS['ml-dsa-44'], ML_DSA_44_KAT],
+  [KEY_ALGORITHMS['ml-dsa-65'], ML_DSA_65_KAT],
+  [KEY_ALGORITHMS['ml-dsa-87'], ML_DSA_87_KAT],
 ]);
 
 // Every algorithm this build claims to compute must carry a vector proving the
@@ -365,9 +401,8 @@ export function describeUnsupportedAlgorithm(publicKeyBase64: string): string {
   // exists for, the key never loaded, so there is no algorithm to resolve and
   // the generic "upgrade the verifier" text would send an auditor after a build
   // that is fine. Answer from the OID instead.
-  if (typeof keyAlg !== 'object' && isRuntimeRefusedEd25519Key(publicKeyBase64)) {
-    return describeRuntimeRefusal(KEY_ALGORITHMS['ed25519']);
-  }
+  const refused = typeof keyAlg !== 'object' ? runtimeRefusedKey(publicKeyBase64) : null;
+  if (refused) return describeRuntimeRefusal(refused);
   if (typeof keyAlg !== 'object') {
     return 'commits to an algorithm this verifier build cannot compute. The chain is NOT verified; upgrade the verifier.';
   }
@@ -392,7 +427,9 @@ function describeRuntimeRefusal(keyAlg: KeyAlgorithm): string {
   const cause =
     isFipsActive() && keyAlg.name === 'Ed25519'
       ? ' because the OpenSSL FIPS provider is active, and it carries no EdDSA.'
-      : '.';
+      : keyAlg.name.startsWith('ML-DSA-')
+        ? ', most likely because this Node.js build predates ML-DSA support (upgrade Node.js).'
+        : '.';
   return (
     `commits to ${keyAlg.name}, which this verifier build supports but this HOST RUNTIME refused to compute` +
     cause +
@@ -554,7 +591,7 @@ export function verifyCoseSign1(
   // runtime-capability gate below is unreachable on the one path it was
   // written for, and an intact chain still reads as tamper.
   if (keyAlg === 'unparseable') {
-    return isRuntimeRefusedEd25519Key(publicKeyBase64) ? 'unsupported-key-algorithm' : 'invalid';
+    return runtimeRefusedKey(publicKeyBase64) ? 'unsupported-key-algorithm' : 'invalid';
   }
   if (keyAlg === 'unrecognized') return 'unsupported-key-algorithm';
 
