@@ -111,7 +111,8 @@ cannot turn a check off without a word.
   band as `expectedEntryCount`: an export carrying a different number of
   entries fails `CHAIN_POSITION_GAP`. `optionalChecks.entry_count` is
   `applied` when any count was held and `skipped_no_input` when none was.
-- **The checkpoint**, when `exportMetadata.checkpointEvidence` embeds one:
+- **The checkpoint**, when `exportMetadata.checkpointEvidence` embeds one
+  (Server 3.1.0 or later):
   the entry at its position must exist (else `CHECKPOINT_ROW_MISSING`) and
   carry its tip hash (else `CHECKPOINT_HASH_MISMATCH`); its signed claim must
   name that position, tip, record and key (else `CHECKPOINT_CLAIM_MISMATCH`);
