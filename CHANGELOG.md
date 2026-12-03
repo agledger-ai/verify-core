@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-03
+
 ### Added
 
 - **`verifyAuditExport` verifies the checkpoint an export embeds (`exportMetadata.checkpointEvidence.checkpoint`).** The entry at the checkpoint's position must exist and carry its tip hash, its signed claim must agree with it, and its signature must verify under a key resolved and anchored like the entries' keys, inside that key's window. The codes and their order are the ones a dump's checkpoints are held to. The checkpoint is signed, so it holds the chain's length where the stated counts cannot. `result.checkpointEvidence` reports its position and state, and `optionalChecks.checkpoint_evidence` whether it ran.
