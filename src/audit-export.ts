@@ -37,6 +37,13 @@ import { assertKnownOptions } from './options.js';
 import { decodeCoseSign1, decodePredicate, type AgentPublicKeyJwk } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
 import {
+  type CheckpointEvidenceInput,
+  type CheckpointEvidenceReport,
+  type ReceiptCounts,
+  verifyExportCheckpoint,
+  verifyExportReceipts,
+} from './export-evidence.js';
+import {
   applyKeyTrust,
   assertNotPinnedAndDistrusted,
   computeKeyTrust,
@@ -100,6 +107,23 @@ export interface AuditExportEntryInput {
     /** Base64-encoded canonical COSE_Sign1 envelope (RFC 9052). */
     coseSign1: string;
     signingKeyId: string | null;
+    /** The Server's own verdict on the entry. Never read as one. */
+    valid?: boolean;
+    /**
+     * Base64 SCITT Receipt (COSE_Sign1, draft-ietf-cose-merkle-tree-proofs)
+     * on a `?receipts=true` export: an RFC 9162 inclusion proof of this
+     * entry's `coseSign1` bytes in a Merkle tree over the record's chain,
+     * signed by the vault signing key. Verified when present (`receipts`).
+     */
+    receipt?: string;
+    /** On a creation entry: the Server's answer on whether the stored schema still matches the `schemaRef` the entry signs. Unsigned. */
+    schemaBinding?: string;
+    /**
+     * On COMPLIANCE_ATTESTATION and AI_IMPACT_ASSESSMENT entries: the Server's
+     * answer on whether the row the entry names still hashes to the signed
+     * `payload.contentHash`. Unsigned; the signed hash is in the payload.
+     */
+    contentBinding?: string;
   };
 }
 
@@ -141,6 +165,16 @@ export interface RecordAuditExportInput {
      * caller's anchors, never used as one: it is the artifact's word.
      */
     anchoredFrom?: string | null;
+    /** The contract type the record was created under, as its creation entry signs it (`payload.schemaRef`). Unsigned copy. */
+    schemaRef?: { publisher?: string | null; type: string; version: number | string; manifestDigest?: string | null } | null;
+    /** The Server's answer on whether the stored schema still matches `schemaRef`. Unsigned. */
+    schemaBinding?: string;
+    /**
+     * The record's latest signed checkpoint and how far it covers the chain
+     * (Server 3.0.0 and later). The embedded checkpoint is verified
+     * (`checkpoint_evidence`); the coverage fields are the Server's word.
+     */
+    checkpointEvidence?: CheckpointEvidenceInput | null;
   };
   entries: AuditExportEntryInput[];
   /**
@@ -301,9 +335,12 @@ export interface EntryVerificationResult {
  * The checks `optionalChecks` reports on an export: the chain's, and
  * `entry_count`, which is `applied` when the chain's length was held to a
  * count (the export's own `expectedEntries` / `totalEntries`, or the
- * `expectedEntryCount` option) and `skipped_no_input` when none was given.
+ * `expectedEntryCount` option) and `skipped_no_input` when none was given;
+ * `checkpoint_evidence`, `applied` when the export embeds a checkpoint and it
+ * was verified against the chain; and `receipts`, `applied` when the export
+ * carries Receipts (`?receipts=true`) and each was verified.
  */
-export type ExportOptionalCheck = OptionalCheck | 'entry_count';
+export type ExportOptionalCheck = OptionalCheck | 'entry_count' | 'checkpoint_evidence' | 'receipts';
 
 export interface VerifyExportResult {
   valid: boolean;
@@ -388,6 +425,16 @@ export interface VerifyExportResult {
    * entry count is the file's own and is held to nothing.
    */
   entryCount: { expectedEntries: number | null; statedEntries: number | null };
+  /**
+   * The checkpoint `exportMetadata.checkpointEvidence` embeds, held to the
+   * chain the way a dump's checkpoint is: the entry at its position must
+   * exist and carry its signed tip hash, and its signature must verify under
+   * a key resolved like the entries' keys. `state: 'absent'` when the export
+   * embeds none, which holds the chain to nothing signed.
+   */
+  checkpointEvidence: CheckpointEvidenceReport;
+  /** Receipts on a `?receipts=true` export: present vs verified. */
+  receipts: ReceiptCounts;
   /**
    * `trusted`, `unanchored` or `failed` (see `Verdict`). Read this rather
    * than `valid` alone: a valid result with no `trustAnchors`, or none that
@@ -584,13 +631,23 @@ export function verifyAuditExport(
   const registryFinding = keyTrust.findings[0];
   const count = statedEntryCount(meta, entries.length, options.expectedEntryCount);
   const identity = signedRecordId(meta.recordId, entries);
+  const checkpoint = verifyExportCheckpoint(meta.recordId, meta.checkpointEvidence, normalized, keys, signingSince);
+  const receipts = verifyExportReceipts(
+    normalized.map((n, i) => {
+      const raw: unknown = entries[i];
+      const integrity: unknown = isRecord(raw) ? raw.integrity : undefined;
+      return { chainPosition: n.chainPosition, coseSign1: n.coseSign1, receipt: isRecord(integrity) ? integrity.receipt : undefined };
+    }),
+    keys,
+  );
   const brokenAt = chain.brokenAt
     ? { position: chain.brokenAt.position, code: chain.brokenAt.code, detail: chain.brokenAt.detail }
     : registryFinding
       ? { position: 0, code: registryFinding.code, detail: registryFinding.detail }
-      : identity.finding ?? count.finding;
+      : identity.finding ?? checkpoint.finding ?? count.finding ?? receipts.finding;
 
-  const valid = chain.valid && keyTrust.findings.length === 0 && count.finding === undefined && identity.finding === undefined;
+  const valid = chain.valid && keyTrust.findings.length === 0 && count.finding === undefined && identity.finding === undefined
+    && checkpoint.finding === undefined && receipts.finding === undefined;
   return {
     valid,
     totalEntries: chain.totalEntries,
@@ -605,13 +662,20 @@ export function verifyAuditExport(
     })),
     recordId: identity.recordId,
     signatureCoverage: chain.signatureCoverage,
-    optionalChecks: { ...chain.optionalChecks, entry_count: count.applied ? 'applied' : 'skipped_no_input' },
+    optionalChecks: {
+      ...chain.optionalChecks,
+      entry_count: count.applied ? 'applied' : 'skipped_no_input',
+      checkpoint_evidence: checkpoint.applicability,
+      receipts: receipts.applicability,
+    },
     keyProvenance: chain.keyProvenance,
     unsignedProjectionFields: exportData.verificationGuide?.unsignedFields ?? [],
     agentSignatures: chain.agentSignatures,
     federationWire: chain.federationWire,
     evidenceBinding: chain.evidenceBinding,
     entryCount: count.entryCount,
+    checkpointEvidence: checkpoint.report,
+    receipts: receipts.counts,
     keyTrust,
     verdict: verdictOf({ valid, keyTrust }, () => {
       const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
@@ -811,6 +875,8 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
       federation_wire: 'skipped_no_input',
       evidence_binding: 'skipped_no_input',
       entry_count: 'skipped_no_input',
+      checkpoint_evidence: 'skipped_no_input',
+      receipts: 'skipped_no_input',
     },
     keyProvenance: { supplied: 0, embedded: 0 },
     unsignedProjectionFields: [],
@@ -818,6 +884,8 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
     federationWire: { present: 0, verified: 0, failed: 0, afterRetirement: 0 },
     evidenceBinding: { present: 0, verified: 0, clientHashed: 0, failed: 0 },
     entryCount: { expectedEntries: null, statedEntries: null },
+    checkpointEvidence: { position: null, state: 'absent' },
+    receipts: { present: 0, verified: 0 },
     keyTrust: reportKeyTrust(new Map(), null, null),
     verdict: 'failed',
   };

@@ -133,6 +133,10 @@ export type FailureCode =
   | 'CHECKPOINT_KEY_EXPIRED'
   | 'CHECKPOINT_ACCOUNTED_ONLY'
   | 'CHECKPOINT_ACCOUNTED_RUN_EXCEEDED'
+  // --- SCITT Receipts on a ?receipts=true export ---
+  | 'RECEIPT_INVALID'
+  // --- the issuer the Server signs under ---
+  | 'CHAIN_ISSUER_CHANGE_UNEXPLAINED'
   // --- org_admin_reads Merkle log + STH ---
   | 'TENANT_READ_LEAF_HASH_MISMATCH'
   | 'TENANT_READ_LEAF_INDEX_GAP'
@@ -140,6 +144,7 @@ export type FailureCode =
   | 'TENANT_READ_LEAF_UNSIGNED'
   | 'TENANT_READ_KEY_UNANCHORED'
   | 'TENANT_READ_CLAIM_MISMATCH'
+  | 'TENANT_READ_OIDC_MISMATCH'
   | 'TENANT_READ_KEY_NOT_YET_ACTIVE'
   | 'TENANT_READ_KEY_EXPIRED'
   | 'TENANT_CHECKPOINT_LEAF_COUNT_MISMATCH'
@@ -232,6 +237,10 @@ const SUGGESTIONS: Record<FailureCode, string> = {
     'A chain has no entry in the dump, and its only checkpoints are ones a distrustedKeys entry accounts for. Nothing vouches for the chain and nothing explains its absence: a chain is never empty once written. Obtain the chain from a backup or replica and escalate to the operator (Server scan: accounted_checkpoint_only).',
   CHECKPOINT_ACCOUNTED_RUN_EXCEEDED:
     'More than 1000 checkpoints a distrustedKeys entry accounts for sit above the newest checkpoint that entry does not cover. A rotation writes a fresh checkpoint at the next tip, so a run this long is rows planted under the leaked key. Treat the chain as unanchored and escalate to the operator (Server scan: checkpoint_accounted_run_exceeded).',
+  RECEIPT_INVALID:
+    'A SCITT Receipt on a ?receipts=true export does not hold: it does not decode, its signature does not verify under the key its kid names, its inclusion proof does not reach the signed Merkle root from the entry\'s own COSE_Sign1 bytes, it names a leaf other than the entry\'s position or a tree larger than the chain, its key is not anchored, or only some entries carry one. The entry\'s chain checks still stand on their own; treat the Receipt as forged and fetch the export again with ?receipts=true.',
+  CHAIN_ISSUER_CHANGE_UNEXPLAINED:
+    'An entry is signed under an issuer (CWT iss) that no ISSUER_CHANGE_ANNOUNCED and ISSUER_CHANGED pair on the platform-ops chain accounts for. The Server refuses to boot under a new issuer without that procedure, so the entry was signed by a process configured outside it, or by a party writing the database directly. Treat entries under the unexplained issuer as unproven and escalate to the operator.',
   TENANT_READ_LEAF_HASH_MISMATCH:
     'An org_admin_reads leaf_hash does not match the RFC 9162 leaf hash of its envelope, sha256(0x00 || cose_sign1). The read-log leaf was altered after recording.',
   TENANT_READ_LEAF_INDEX_GAP:
@@ -244,6 +253,8 @@ const SUGGESTIONS: Record<FailureCode, string> = {
     'An org_admin_reads leaf is signed by a key that no signed key statement links to a trust anchor you pinned. Treat the leaf as forged (see CHAIN_SIGNING_KEY_UNANCHORED).',
   TENANT_READ_CLAIM_MISMATCH:
     'The claim signed inside an org_admin_reads leaf envelope does not decode, or says something the leaf row\'s columns do not (position, previous_hash, record_id or subject digest). A column was rewritten beside an intact envelope. Trust the signed claim and treat the read-log leaf as tampered.',
+  TENANT_READ_OIDC_MISMATCH:
+    'An org_admin_reads row\'s actor_oidc_iss / actor_oidc_sub columns differ from the person its leaf signs as predicate.on_behalf_of.oidc, or name a person on a leaf that signs none. A column was rewritten beside an intact envelope: trust the signed identity and treat the row as tampered.',
   TENANT_READ_KEY_NOT_YET_ACTIVE:
     'An org_admin_reads leaf was written before the activation its signing key\'s statements sign. Treat the leaf as backdated or forged and compare with the Server\'s own scan (leaf_key_not_yet_active).',
   TENANT_READ_KEY_EXPIRED:

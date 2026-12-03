@@ -156,3 +156,13 @@ export type {
   ReceiptInclusionProof,
   ReceiptVerifyOutcome,
 } from './primitives.js';
+
+export { decodeSignedClaim, uuidSubjectDigest, UNSIGNED_KID } from './claim.js';
+export type { SignedClaim } from './claim.js';
+export { verifyExportCheckpoint, verifyExportReceipts } from './export-evidence.js';
+export type {
+  CheckpointEvidenceInput,
+  CheckpointEvidenceReport,
+  ExportCheckpointInput,
+  ReceiptCounts,
+} from './export-evidence.js';

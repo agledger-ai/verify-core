@@ -111,6 +111,23 @@ cannot turn a check off without a word.
   band as `expectedEntryCount`: an export carrying a different number of
   entries fails `CHAIN_POSITION_GAP`. `optionalChecks.entry_count` is
   `applied` when any count was held and `skipped_no_input` when none was.
+- **The checkpoint**, when `exportMetadata.checkpointEvidence` embeds one:
+  the entry at its position must exist (else `CHECKPOINT_ROW_MISSING`) and
+  carry its tip hash (else `CHECKPOINT_HASH_MISMATCH`); its signed claim must
+  name that position, tip, record and key (else `CHECKPOINT_CLAIM_MISMATCH`);
+  and its signature must verify under a key resolved and anchored the same way
+  as the entries' keys, inside that key's window (`CHECKPOINT_SIGNATURE_INVALID`,
+  `CHECKPOINT_KEY_UNANCHORED`, `CHECKPOINT_KEY_NOT_YET_ACTIVE`,
+  `CHECKPOINT_KEY_EXPIRED`). Unlike the counts above, the checkpoint is
+  signed, so a cut below it shows whatever the metadata says.
+  `result.checkpointEvidence` reports its position and state;
+  `optionalChecks.checkpoint_evidence` is `skipped_no_input` on an export
+  that embeds none.
+- **Receipts**, on an export taken with `?receipts=true`: each entry's
+  `integrity.receipt` must verify under the key its kid names and prove the
+  entry's own `coseSign1` bytes at leaf `chainPosition - 1` of a tree no larger
+  than the chain. A Receipt that does not, or one missing from some entries
+  only, fails `RECEIPT_INVALID`. `result.receipts` counts them.
 - **The record id**: `result.recordId` is the id the entries sign, never the
   unsigned `exportMetadata.recordId`. A metadata id that disagrees with what
   the entries sign, or entries that name different records, fails
@@ -128,8 +145,8 @@ which ran, so "not checked" never reads as "passed".
 
 ### SCITT receipts
 
-`verifyAuditExport` does not verify receipts. Verify each Receipt (an export
-taken with `?receipts=true` carries them) by calling
+`verifyAuditExport` verifies the Receipts an export carries. To verify one on
+its own (from SCRAPI, say), call
 `verifyReceipt(receiptBytes, signedStatementBytes, transparencyServicePublicKeyBase64)`,
 which returns `'ok'` or the reason it failed.
 
