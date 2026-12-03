@@ -166,7 +166,11 @@ export interface RecordAuditExportInput {
      */
     anchoredFrom?: string | null;
     /** The contract type the record was created under, as its creation entry signs it (`payload.schemaRef`). Unsigned copy. */
-    schemaRef?: { publisher?: string | null; type: string; version: number | string; manifestDigest?: string | null } | null;
+    /**
+     * Absent from exports by older Servers. A field the Server could not
+     * resolve is absent, never null.
+     */
+    schemaRef?: { publisher?: string; type?: string; version?: string; manifestDigest?: string } | null;
     /** The Server's answer on whether the stored schema still matches `schemaRef`. Unsigned. */
     schemaBinding?: string;
     /**
