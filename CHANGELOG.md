@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+
+- `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
+
 ## [2.2.0] - 2026-11-23
 
 ### Added
