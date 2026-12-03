@@ -2,7 +2,7 @@
   "description": "DUMP-kind conformance vectors for @agledger/verify. Each is a directory of the NDJSON files produced by the AGLedger Server's vault dump tool, then tamper-transformed; verified via verifyDump.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-11-23T14:18:32.391Z",
+  "generatedAt": "2026-12-03T08:11:57.285Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
     "serverVersion": "3.0.0",
@@ -391,19 +391,19 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "expectAccounted": {
         "entries": [
           {
-            "recordId": "866aeffe-ca56-4879-b106-77b5d175003a",
+            "recordId": "229499f9-94d4-4e69-83b9-a782101fdb32",
             "position": 3
           }
         ],
         "checkpoints": [
           {
-            "recordId": "866aeffe-ca56-4879-b106-77b5d175003a",
+            "recordId": "229499f9-94d4-4e69-83b9-a782101fdb32",
             "position": 3
           }
         ],
@@ -450,19 +450,19 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "expectAccounted": {
         "entries": [
           {
-            "recordId": "2dacbf94-244b-4156-a8be-0e3dba6aacbb",
+            "recordId": "72433667-d023-4561-a665-64e25e067aea",
             "position": 3
           }
         ],
         "checkpoints": [
           {
-            "recordId": "2dacbf94-244b-4156-a8be-0e3dba6aacbb",
+            "recordId": "72433667-d023-4561-a665-64e25e067aea",
             "position": 3
           }
         ],
@@ -490,7 +490,7 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "note": "Leaf 1, which K1 signed after D and the dated entry would set aside, with its leaf_hash column rewritten. A leaf is set aside only after its index, hash and claim checks, so the Server reports leaf_hash_mismatch at leaf_index 1."
@@ -505,7 +505,7 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "expectAccounted": {
@@ -526,7 +526,7 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "note": "A checkpoint K1 signed, written 1 ms after the retirement K2 signs for K1. The dated entry accounts only for what K1 wrote before that retirement, so this one is not set aside: the Server reports checkpoint_key_expired."
@@ -542,7 +542,7 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "note": "The checkpoint at position 3, written by K1 after D and before its retirement, with one bit of its signature flipped. Only a checkpoint whose signature verifies under the distrusted key is set aside, so this one is read as evidence and the Server reports checkpoint_signature_invalid. Entry 3, which K1 also signed after D, is set aside as usual."
@@ -557,19 +557,19 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "expectAccounted": {
         "entries": [
           {
-            "recordId": "3151a558-1515-46a5-b225-43c20bb4f7b4",
+            "recordId": "41748da2-e911-4d6e-a1e2-1d9888045367",
             "position": 3
           }
         ],
         "checkpoints": [
           {
-            "recordId": "3151a558-1515-46a5-b225-43c20bb4f7b4",
+            "recordId": "41748da2-e911-4d6e-a1e2-1d9888045367",
             "position": 3
           }
         ],
@@ -588,7 +588,7 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "note": "A record chain K1 wrote entirely after D (two entries and the checkpoint at position 2), whose entries were then deleted out of band, beside an intact one-entry chain in the same org. Its only checkpoint is one the dated entry sets aside, which vouches for nothing, and a chain is never empty once written: the Server reports accounted_checkpoint_only. The scan lists the checkpoint in distrustedCheckpoints."
@@ -604,7 +604,7 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-11-23T14:18:26.886000Z"
+          "sha256:3f8077ed9d166e62a98b87ac78e44565cdde3c587ccb3d18bc63ddb42fb1f675@2026-12-03T08:11:47.985000Z"
         ]
       },
       "note": "A two-entry chain with K1's checkpoint at position 2 written before D, and 1001 copies of that checkpoint envelope inserted after D at positions 1000000-1001000: what the leaked half and an INSERT by the runtime role write. Each is set aside before its claim is read, so none raises a claim finding. More than 1000 set-aside checkpoints above the newest one that is not is reported rather than walked: the Server reports checkpoint_accounted_run_exceeded at position 1000000, the last one it read (the newest plus the 1000 below it), and never reads the checkpoint at position 2. A run of exactly 1000 is walked."
@@ -619,24 +619,24 @@
           "sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e"
         ],
         "distrustedKeys": [
-          "sha256:6c26870be9e95b416c3e778f896dd03a56943469a7b4253c38a285310f5584b3@2026-11-23T14:18:28.226000Z",
+          "sha256:6c26870be9e95b416c3e778f896dd03a56943469a7b4253c38a285310f5584b3@2026-12-03T08:11:50.837000Z",
           "sha256:0d7c1407599852470626f046ef01e89a0d61b552538b6b8feb1634eed7033697"
         ]
       },
       "expectAccounted": {
         "entries": [
           {
-            "recordId": "e23ba675-854c-45c1-8757-b8cf871d5a79",
+            "recordId": "69009a19-7d27-4115-bc59-c8b13f28c444",
             "position": 1
           },
           {
-            "recordId": "e23ba675-854c-45c1-8757-b8cf871d5a79",
+            "recordId": "69009a19-7d27-4115-bc59-c8b13f28c444",
             "position": 2
           }
         ],
         "checkpoints": [
           {
-            "recordId": "e23ba675-854c-45c1-8757-b8cf871d5a79",
+            "recordId": "69009a19-7d27-4115-bc59-c8b13f28c444",
             "position": 2
           }
         ],

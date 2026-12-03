@@ -1,5 +1,5 @@
 {
-  "recordId": "7b33f851-2b3e-4dd8-a790-caa691a61d32",
+  "recordId": "33bc2fdd-57bf-413e-a43a-bc4626207030",
   "chainIntegrity": true,
   "chainIntegrityReason": null,
   "chainIntegrityDetail": null,
@@ -19,11 +19,12 @@
     "summary": "Each entry carries a canonical COSE_Sign1 envelope (RFC 9052) over an in-toto v1 Statement payload. The chain links via sha256 of each envelope; when the Server has a signing key configured, each envelope is signed under the key's published algorithm (Ed25519 by default) and verifiable offline against the published verification keys. Verify the chain independently of this server before relying on it.",
     "steps": [
       "Read `integrityLevel` and `signatureCoverage`. `hash_chain_only` means no signatures; only the chain links are verifiable. `hash_chain_and_signatures` means every entry is signed.",
-      "For each entry: re-derive sha256 over `integrity.coseSign1` (base64-decode first) and confirm it equals `integrity.payloadHash`. Confirm `integrity.previousHash` equals the previous entry's `integrity.payloadHash` (or null at chainPosition=1).",
-      "For each signed entry: decode the COSE_Sign1 envelope, look up the signing key by `integrity.signingKeyId` in `signingPublicKeys`, and verify the signature over the canonical Sig_structure under that key's algorithm (from /v1/verification-keys; Ed25519 raw bytes by default, P1363 r||s for an ES256-opted Server) (`[\"Signature1\", protected, h'', payload]`, where `\"Signature1\"` is a CBOR text string (major type 3, so the encoding starts `84 6a`), not a byte string, and the empty external_aad is a byte string).",
+      "For each entry: re-derive sha256 over `entries[].integrity.coseSign1` (base64-decode first) and confirm it equals `entries[].integrity.payloadHash`. Confirm `entries[].integrity.previousHash` equals the previous entry's `entries[].integrity.payloadHash` in its chain (or null at chainPosition=1).",
+      "For each signed entry: decode the COSE_Sign1 envelope, look up the signing key by `entries[].integrity.signingKeyId` in `signingPublicKeys`, and verify the signature over the canonical Sig_structure under that key's algorithm (from /v1/verification-keys; Ed25519 raw bytes by default, P1363 r||s for an ES256-opted Server) (`[\"Signature1\", protected, h'', payload]`, where `\"Signature1\"` is a CBOR text string (major type 3, so the encoding starts `84 6a`), not a byte string, and the empty external_aad is a byte string).",
       "Re-build the predicate from the entry's `payload` using the same builder the writer used; deep-equal against the decoded predicate from `coseSign1`. A divergence means the entry's readable fields were rewritten after signing (also surfaced as `chainIntegrityReason: payload_drift`).",
-      "Cross-check the chain length against `exportMetadata.expectedEntries` (the latest signed checkpoint position). A shorter chain means the audit chain was truncated out-of-band even though the visible chain is locally consistent. `expectedEntries: null` is EXPECTED on a fresh install; no signed checkpoint exists until the first checkpoint sweep fires (cadence set by VAULT_ANCHOR_INTERVAL_MINUTES, default 360); skip this cross-check until then, it is not a defect.",
-      "Attribution is the SIGNED `actorId` / `actorOwnerId` (UUIDs), never the display labels. The per-entry fields in `unsignedFields` (`actorDisplayName`, `actorOwnerType`, `humanReadableLabel`) are convenience projections resolved from the current roster at export time; they are NOT signature-covered, are NOT re-checked by step 4 (which covers only `payload`), and an offline verifier reports PASS even if one was altered. To answer \"who performed this step,\" resolve the signed `actorOwnerId` UUID against your own agent/org roster; treat the display labels as decoration only.",
+      "Schema binding: a record's creation entry (RECORD_CREATED, RECORD_DELEGATED or BACKFILL_IMPORT) signs `predicate.payload.schemaRef` `{ publisher, type, version, manifestDigest }`, the registration the Server checked the criteria against at create. `exportMetadata.schemaRef` repeats it, read from that entry's envelope, and `exportMetadata.schemaBinding` says whether the record row still matches it. To check it offline, find the SCHEMA_REGISTERED or SCHEMA_IMPORTED entry (never SCHEMA_DIGEST_MISMATCH, which records a refused federation import and registers nothing) whose signed `schema_type` is the type and whose `manifest_digest` is `manifestDigest`; the registry version is its `schema_version`, or on an import that semver's major component. It is on the schema chain of the org that registered the type, or on the Server-wide chain for a type registered with no org (its row on GET /v1/schemas/{type}/versions, for that version and publisher, reads `orgId: null`); GET /v1/audit-vault/schema-chain/export serves both to an org admin, the Server-wide one with `serverWide=true`. A creation entry without `schemaRef` predates the field and binds no schema.",
+      "Cross-check the chain against its signed checkpoint and the anchor bucket. Detecting a removed or rewritten tail offline needs this export, the published verification keys fetched out of band from /v1/verification-keys (or its .well-known alias), and read access to the anchor bucket. Establish the bucket, and whether this Server anchors at all, from the operator's configuration (`VAULT_ANCHOR_ENABLED`, `VAULT_ANCHOR_S3_BUCKET`), not from the export: `exportMetadata.checkpointEvidence.anchor` is read from a database the check defends against, so `anchor: null` is not evidence that no anchors exist, and `chainPrefix` is a hint. (1) Verify the entries: each `coseSign1` hashes to its `payloadHash` (bare hex), each `previousHash` is the `payloadHash` before it, each signature verifies under the key its `signingKeyId` names. (2) Verify a checkpoint envelope (the embedded `exportMetadata.checkpointEvidence.checkpoint`, each anchor document, each `acknowledgedRewinds` entry) the same way: decode `coseSign1`, look up the protected-header `kid` in the published keys, verify the signature under that key's algorithm, and check the signed `cwt.iat` (CWT claim 6, whole seconds) is inside that key's `activatedAt`/`retiredAt` window, allowing 300s at each edge, and before its `distrustedFrom` when it has one. A checkpoint's in-toto Statement has `predicateType` `https://agledger.ai/predicates/vault-checkpoint/v1`, `subject[0].digest.sha256` is sha256 over the 16 bytes of `exportMetadata.checkpointEvidence.chainKey`, and `predicate.count` with `predicate.chain_tip_hash` (`sha256:` then hex) name the position and tip it signs. The entry at chainPosition `predicate.count` must carry the hex after `sha256:` as its `payloadHash`; the links below it then fix every earlier entry. `checkpoint.envelopeVerified` is this Server's own answer and no substitute. An `acknowledgedRewinds` entry is a platform-ops chain entry: it also has to sit on an intact link of that chain (its `previousHash` the `payloadHash` before it), which takes a vault dump of the platform-ops chain to check. (3) List every key `vault-anchors/<instanceId>/<chainKey>/<chainPosition>.json` in the bucket, under every instance id, not only `chainPrefix`: an install that takes a new instance id leaves its earlier anchors under the old one. Each is an anchor document `{ version, instanceId, recordId, chainPosition, payloadHash, coseSign1, signingKeyId, anchoredAt }`. Keep those whose `coseSign1` passes step 2 as a checkpoint of this `chainKey`; an object that does not verify under this Server's published keys is evidence of nothing. (4) Judge only kept anchors whose signed `cwt.iat` is at or before `exportMetadata.checkpointEvidence.anchorsJudgedThroughIat` (the whole second of `evidenceReadAt` less 1, since `iat` is rounded down). Both times come from the Server's hosts' clocks: if the worker's clock may run behind the exporting process's, subtract that skew as well. Every checkpoint signed by then covers only entries this export read; a later one may cover entries written since, which is growth, not a cut. Key the comparison on the signed `iat`, never on `anchoredAt` or the object's time: an upload can land long after its checkpoint was signed. For a judged anchor at position P: P above `lastEntryPosition` means the entries after `lastEntryPosition` through P are missing from this export; an entry at P whose `payloadHash` differs from the anchor's `chain_tip_hash` means the chain was rewritten at or below P. Either is accounted for, and is lost history an operator declared rather than tampering, only when an `acknowledgedRewinds` entry that passes step 2 lists, in its signed `predicate.payload.coveredFindings`, `{ recordId: chainKey, lo, hi }` with lo < P <= hi and lo at or below `lastEntryPosition` (the engine's own rule: an acknowledgement covers anchors past the history the restore kept, not a chain cut below where the restore left it), and was signed after the anchor's `iat`. Read the restore it marks in the platform-ops chain (a vault dump) if you need its context. (5) `exportMetadata.checkpointEvidence.anchor.objectKey` should hold the embedded checkpoint: the same bytes (compare `coseSign1Sha256` with sha256 of the document's decoded `coseSign1`), or after a restore a checkpoint signed again over the same tip. Absent while `anchor.pending` is true, its upload has not landed yet; absent otherwise, it was written before anchoring was enabled or removed from the bucket. If the only evidence of a cut is an anchor whose `iat` is within a few seconds of `anchorsJudgedThroughIat`, export again and judge again before calling it one: that much clock skew between hosts can make growth look like a cut. Limits: entries written again inside an acknowledged (lo, hi] have no evidence in the bucket, since the anchor store refuses those positions as forks of the anchors already there; entries above the highest judged anchor have no evidence outside the database (the entries since the last checkpoint sweep before the export), so a cut confined to them cannot be seen in the bucket; nor can one on a Server that does not anchor. A chain with no checkpoint yet is EXPECTED on a fresh install and for a chain younger than the first checkpoint sweep (cadence set by VAULT_ANCHOR_INTERVAL_MINUTES, default 360); it is not a defect.",
+      "Attribution is the SIGNED `actorId` / `actorOwnerId` (UUIDs), never the display labels. The per-entry fields in `unsignedFields` (`actorDisplayName`, `actorOwnerType`, `humanReadableLabel`) are convenience projections resolved from the current roster at export time; they are NOT signature-covered, are NOT re-checked by the predicate re-build step (which covers only `payload`), and an offline verifier reports PASS even if one was altered. To answer \"who performed this step,\" resolve the signed `actorOwnerId` UUID against your own agent/org roster; treat the display labels as decoration only.",
       "On-behalf-of provenance: when an entry's `predicate.on_behalf_of` is present, read its `validated` field before trusting the delegated identity. `validated: true` is a SERVER-VALIDATED delegation; the server checked an IdP-issued RFC 8693 token (signature/iss/aud/exp) against a trusted issuer and sealed the `act` chain + a `bound`/`unbound` binding. `validated: false` (equivalently `provenance: \"asserted\"`) is a CALLER ASSERTION supplied via `metadata.actContext`; a faithful, signature-covered record of what the authenticated caller CLAIMED, never checked against any IdP. Both are tamper-evident (sealed in the COSE payload), but only `validated: true` is the Server vouching for the delegation; treat an asserted `on_behalf_of` as self-reported. `validated` and `provenance` describe the IDENTITY only. The `cert` and `agent_signature` siblings beside it are written by the Server from the request itself (the ephemeral cert it authenticated, and an Ed25519 signature it re-checked at intake against that cert's bound public key) and never by the caller: a request that sets either inside `metadata.actContext` is refused. Where the Server sealed them, it also re-checks them, and it re-checks each entry's write time against its signing key's published `[activatedAt, retiredAt]` window: `chainIntegrity: true` additionally means every signed entry sits inside its key's window, and that the cert named in `cert.id` still exists, still holds the thumbprint the entry names, still carries the expiry instant the entry sealed, covered the entry's `cwt.iat` in its validity window, and that `agent_signature` re-verified against that cert's bound public key; a failure localizes as `cert_missing`, `cert_actor_drift`, `cert_window_drift`, `cert_expired` or `agent_signature_invalid`. That re-check is the SERVER attesting, not something this export lets you reproduce: it reads the Server's issued-cert record, which is not exported. It covers every entry carrying a `cert` or `agent_signature` sibling, because the Server is their only writer: on every entry it synthesized from its own OIDC identity, every entry carrying `validated: true`, and every `validated: false` entry whose caller held a cert. The `agent_signature` half is reproducible offline with the cert's public key, which the cert's `EPHEMERAL_CERT_ISSUED` entry on the platform-ops chain signs as `publicKeyJwk` (its RFC 7638 thumbprint, written `sha256:<hex>`, is the sealed `cert.thumbprint`); that chain is in a vault dump not scoped to one org, not in this export."
     ],
     "unsignedFields": [
@@ -37,13 +38,29 @@
     "offlineVerifier": "Turnkey offline verifier: `@agledger/verify` 2.0.0 or later on npm, the `minVerifierVersion` /v1/verification-keys publishes for each signing key; an older release fails a dump of this Server once an admin has read a record. Run `agledger-verify <dump-dir> --trust-anchor <pin>` against a vault dump for the full chain, signature and checkpoint cross-check, with no AGLedger code in the dependency tree. The pin is `sha256:` and the hex SHA-256 of the signing key's SPKI (the DER that `publicKey` on /v1/verification-keys carries in base64): the installer prints it as `Vault signing key pin` when it mints the key, and again in its closing summary, and an auditor takes it from the operator's record of that, not from this Server; without one the verifier reports VERIFIED, NOT ANCHORED. Produce the dump with `./scripts/vault-dump.sh <out-dir>` from the install bundle, which runs the dump tool shipped in the image (`dist/scripts/dump-vault.js`), or with `pnpm vault:dump <out-dir>` (`scripts/dump-vault.ts`) from a source checkout. Either takes `--org <id>` to scope the dump to one org, which leaves out the platform-ops chain."
   },
   "exportMetadata": {
-    "recordId": "7b33f851-2b3e-4dd8-a790-caa691a61d32",
-    "orgId": "04a9a934-8fbc-465b-b57b-d7011e64070d",
+    "recordId": "33bc2fdd-57bf-413e-a43a-bc4626207030",
+    "orgId": "7d40b11b-93e1-4237-8f86-94e21e8b1b29",
     "type": "test-generic-v1",
+    "schemaRef": null,
+    "schemaBinding": "not_signed",
     "operatingMode": "cleartext",
-    "exportDate": "2026-11-23T14:18:25.189Z",
+    "exportDate": "2026-12-03T08:11:44.456Z",
     "totalEntries": 2,
     "expectedEntries": null,
+    "checkpointEvidence": {
+      "version": 1,
+      "chainKey": "33bc2fdd-57bf-413e-a43a-bc4626207030",
+      "evidenceReadAt": "2026-12-03T08:11:44.436Z",
+      "anchorsJudgedThroughIat": 1796285503,
+      "coverage": "no_checkpoint",
+      "uncoveredFromPosition": 1,
+      "uncoveredEntries": 2,
+      "lastEntryPosition": 2,
+      "coveredThroughPosition": null,
+      "checkpoint": null,
+      "anchor": null,
+      "acknowledgedRewinds": []
+    },
     "chainIntegrity": true,
     "chainIntegrityReason": null,
     "chainIntegrityDetail": null,
@@ -61,18 +78,18 @@
     },
     "signingKeyWindows": {
       "15d63684b387235c": {
-        "activatedAt": "2026-11-23T14:18:22.136Z",
+        "activatedAt": "2026-12-03T08:11:36.292Z",
         "retiredAt": null
       }
     },
     "signingKeyStatements": {
       "15d63684b387235c": [
         {
-          "id": "01a208c5-ac43-72e4-867b-c09a45ebde8d",
+          "id": "01a23af5-7c03-7a76-b144-7be36c941477",
           "kind": "genesis",
-          "createdAt": "2026-11-23T14:18:22.147333Z",
+          "createdAt": "2026-12-03T08:11:36.324162Z",
           "cose": [
-            "0oRYO6MBJwN4K2FwcGxpY2F0aW9uL3ZuZC5hZ2xlZGdlci5rZXktc3RhdGVtZW50K2Nib3IESBXWNoSzhyNcoFkBBKRjaWF0GmsESy9jaXNzdmh0dHBzOi8vYWdsZWRnZXIubG9jYWxjdHlwZ2dlbmVzaXNnc3ViamVjdKVjYWxnZ0VkMjU1MTlja2lkcDE1ZDYzNjg0YjM4NzIzNWNkc3BraVgsMCowBQYDK2VwAyEAsRUegebUyHRO0C3kCEYOfsZkx/qZD1SDdR6WxvjZ1CJqc3BraVNoYTI1NnhAMTVkNjM2ODRiMzg3MjM1YzQ3ZmUzYTgxZTMwMDRiOTI4ZjRlYTUzNTIzNmEyYzFiNDc0NjVjZTVmZGQ3Y2UwZWthY3RpdmF0ZWRBdHgbMjAyNi0xMS0yM1QxNDoxODoyMi4xMzYxNjdaWEDJ3V26MYt82iWZDq4TlOVcez2qVvUV0dsaqXyf5Rc0HX6q1XWfEZBg9Ct7479Q+fYnPo0EOypBNeVm5Vn1K14K"
+            "0oRYO6MBJwN4K2FwcGxpY2F0aW9uL3ZuZC5hZ2xlZGdlci5rZXktc3RhdGVtZW50K2Nib3IESBXWNoSzhyNcoFkBBKRjaWF0GmsRJDljaXNzdmh0dHBzOi8vYWdsZWRnZXIubG9jYWxjdHlwZ2dlbmVzaXNnc3ViamVjdKVjYWxnZ0VkMjU1MTlja2lkcDE1ZDYzNjg0YjM4NzIzNWNkc3BraVgsMCowBQYDK2VwAyEAsRUegebUyHRO0C3kCEYOfsZkx/qZD1SDdR6WxvjZ1CJqc3BraVNoYTI1NnhAMTVkNjM2ODRiMzg3MjM1YzQ3ZmUzYTgxZTMwMDRiOTI4ZjRlYTUzNTIzNmEyYzFiNDc0NjVjZTVmZGQ3Y2UwZWthY3RpdmF0ZWRBdHgbMjAyNi0xMi0wM1QwODoxMTozNi4yOTI0MDNaWEBkcPoHLpEWwxOdpVJ6pO8Ka2E35KXSS3SL/r2bDFCE4WRZSw+H1FhUpl/xrs3THK6f+kfDXpHEnKsKNXXrfygM"
           ]
         }
       ]
@@ -82,12 +99,12 @@
   "entries": [
     {
       "chainPosition": 1,
-      "createdAt": "2026-11-23T14:18:25.163Z",
-      "recordId": "7b33f851-2b3e-4dd8-a790-caa691a61d32",
-      "actorId": "1c6f152c-1875-4995-a213-f5aca8c55477",
+      "createdAt": "2026-12-03T08:11:44.397Z",
+      "recordId": "33bc2fdd-57bf-413e-a43a-bc4626207030",
+      "actorId": "38b8cebc-45c1-4182-a2e3-672514653abd",
       "actorRole": "admin",
-      "actorOwnerId": "04a9a934-8fbc-465b-b57b-d7011e64070d",
-      "actorDisplayName": "Org-04a9a934",
+      "actorOwnerId": "7d40b11b-93e1-4237-8f86-94e21e8b1b29",
+      "actorDisplayName": "Org-7d40b11b",
       "actorOwnerType": "org",
       "actorOidcIss": null,
       "actorOidcSub": null,
@@ -99,21 +116,22 @@
         "phase": "create"
       },
       "integrity": {
-        "payloadHash": "c05e8f47940095353ceb599320d61deb7d8950f4964eda88820173c35329f537",
+        "payloadHash": "d4636926bad69c16a7c43e2e7ab1f751820d6c9df3fe06406e521047c0d02402",
         "previousHash": null,
-        "coseSign1": "0oRYrqUBJwN4HGFwcGxpY2F0aW9uL3ZuZC5pbi10b3RvK2Nib3IESBXWNoSzhyNcD6QBdmh0dHBzOi8vYWdsZWRnZXIubG9jYWwCeCQ3YjMzZjg1MS0yYjNlLTRkZDgtYTc5MC1jYWE2OTFhNjFkMzIGGmsESzE6AAEAAqMBUBxvFSwYdUmVohP1rKjFVHcCZWFkbWluA1AEqak0j7xGW7V71wEeZAcNOgABAACiAQEC9qBZAR6kZV90eXBleB9odHRwczovL2luLXRvdG8uaW8vU3RhdGVtZW50L3YxZ3N1YmplY3SBomRuYW1laXJlY29yZF9pZGZkaWdlc3ShZnNoYTI1NlggbMe1pgOiYZW6JefSQwTDkgASi7IzeP13Fb8v2ZFjKG5pcHJlZGljYXRlo2dwYXlsb2FkomFuAWVwaGFzZWZjcmVhdGVpcmVjb3JkX2lkeCQ3YjMzZjg1MS0yYjNlLTRkZDgtYTc5MC1jYWE2OTFhNjFkMzJqZW50cnlfdHlwZW5SRUNPUkRfQ1JFQVRFRG1wcmVkaWNhdGVUeXBleC5odHRwczovL2FnbGVkZ2VyLmFpL3ByZWRpY2F0ZXMvcmVjb3JkLXN0YXRlL3YxWEAi+RPdedlYQ+KW/XPkEBc+oSjRbv9AIPN+Gbkq8G3gc4tTGdYSKT63eU20wwcBsKNnvGgTnivEfdsNGJpVJ9EM",
+        "coseSign1": "0oRYrqUBJwN4HGFwcGxpY2F0aW9uL3ZuZC5pbi10b3RvK2Nib3IESBXWNoSzhyNcD6QBdmh0dHBzOi8vYWdsZWRnZXIubG9jYWwCeCQzM2JjMmZkZC01N2JmLTQxM2UtYTQzYS1iYzQ2MjYyMDcwMzAGGmsRJEA6AAEAAqMBUDi4zrxFwUGCouNnJRRlOr0CZWFkbWluA1B9QLEbk+FCN4+GlOIeixspOgABAACiAQEC9qBZAR6kZV90eXBleB9odHRwczovL2luLXRvdG8uaW8vU3RhdGVtZW50L3YxZ3N1YmplY3SBomRuYW1laXJlY29yZF9pZGZkaWdlc3ShZnNoYTI1NlggpPOHEfxj57DjgGJZrNsxx/Gvcck4gnHdKNI2p68F+ExpcHJlZGljYXRlo2dwYXlsb2FkomFuAWVwaGFzZWZjcmVhdGVpcmVjb3JkX2lkeCQzM2JjMmZkZC01N2JmLTQxM2UtYTQzYS1iYzQ2MjYyMDcwMzBqZW50cnlfdHlwZW5SRUNPUkRfQ1JFQVRFRG1wcmVkaWNhdGVUeXBleC5odHRwczovL2FnbGVkZ2VyLmFpL3ByZWRpY2F0ZXMvcmVjb3JkLXN0YXRlL3YxWEA/8piZD1Wn3AOwEnxS6puaTyLJQXQX0kOSVtaF6jM2WOcdRfG1/ZgYjPcklOY5h/nBinSmlAyLEIDI4LIRIwgA",
         "signingKeyId": "15d63684b387235c",
-        "valid": true
+        "valid": true,
+        "schemaBinding": "not_signed"
       }
     },
     {
       "chainPosition": 2,
-      "createdAt": "2026-11-23T14:18:25.171Z",
-      "recordId": "7b33f851-2b3e-4dd8-a790-caa691a61d32",
-      "actorId": "1c6f152c-1875-4995-a213-f5aca8c55477",
+      "createdAt": "2026-12-03T08:11:44.415Z",
+      "recordId": "33bc2fdd-57bf-413e-a43a-bc4626207030",
+      "actorId": "38b8cebc-45c1-4182-a2e3-672514653abd",
       "actorRole": "admin",
-      "actorOwnerId": "04a9a934-8fbc-465b-b57b-d7011e64070d",
-      "actorDisplayName": "Org-04a9a934",
+      "actorOwnerId": "7d40b11b-93e1-4237-8f86-94e21e8b1b29",
+      "actorDisplayName": "Org-7d40b11b",
       "actorOwnerType": "org",
       "actorOidcIss": null,
       "actorOidcSub": null,
@@ -127,15 +145,15 @@
           "metric": "latency_ms"
         },
         "deadline": "2026-12-31T00:00:00.000Z",
-        "recordId": "7b33f851-2b3e-4dd8-a790-caa691a61d32",
+        "recordId": "33bc2fdd-57bf-413e-a43a-bc4626207030",
         "tolerance": {
           "latency_ms": 10
         }
       },
       "integrity": {
-        "payloadHash": "232b30096d053c8b5c13e037d4a90a5087f064307f397f2cc4fb5897183a17f0",
-        "previousHash": "c05e8f47940095353ceb599320d61deb7d8950f4964eda88820173c35329f537",
-        "coseSign1": "0oRYz6UBJwN4HGFwcGxpY2F0aW9uL3ZuZC5pbi10b3RvK2Nib3IESBXWNoSzhyNcD6QBdmh0dHBzOi8vYWdsZWRnZXIubG9jYWwCeCQ3YjMzZjg1MS0yYjNlLTRkZDgtYTc5MC1jYWE2OTFhNjFkMzIGGmsESzE6AAEAAqMBUBxvFSwYdUmVohP1rKjFVHcCZWFkbWluA1AEqak0j7xGW7V71wEeZAcNOgABAACiAQICWCDAXo9HlACVNTzrWZMg1h3rfYlQ9JZO2oiCAXPDUyn1N6BZAaKkZV90eXBleB9odHRwczovL2luLXRvdG8uaW8vU3RhdGVtZW50L3YxZ3N1YmplY3SBomRuYW1laXJlY29yZF9pZGZkaWdlc3ShZnNoYTI1NlggbMe1pgOiYZW6JefSQwTDkgASi7IzeP13Fb8v2ZFjKG5pcHJlZGljYXRlo2dwYXlsb2FkpWd2ZXJzaW9uAmhjcml0ZXJpYaJjbWF4GMhmbWV0cmljamxhdGVuY3lfbXNoZGVhZGxpbmV4GDIwMjYtMTItMzFUMDA6MDA6MDAuMDAwWmhyZWNvcmRJZHgkN2IzM2Y4NTEtMmIzZS00ZGQ4LWE3OTAtY2FhNjkxYTYxZDMyaXRvbGVyYW5jZaFqbGF0ZW5jeV9tcwppcmVjb3JkX2lkeCQ3YjMzZjg1MS0yYjNlLTRkZDgtYTc5MC1jYWE2OTFhNjFkMzJqZW50cnlfdHlwZW5SRUNPUkRfVVBEQVRFRG1wcmVkaWNhdGVUeXBleC5odHRwczovL2FnbGVkZ2VyLmFpL3ByZWRpY2F0ZXMvcmVjb3JkLXN0YXRlL3YxWEDmUyrXCgN2W9i0JhS8kHJVMrQJ2O/YcDnMyt8QbFN3eiV39ZkPcZd8kA3aaNae/qaXC6Y/Gpzv8yBaR//y4JoL",
+        "payloadHash": "2d780da5f8d5fafc8ecb96eb6524449d65718bf8aa232931d709596f31f594d2",
+        "previousHash": "d4636926bad69c16a7c43e2e7ab1f751820d6c9df3fe06406e521047c0d02402",
+        "coseSign1": "0oRYz6UBJwN4HGFwcGxpY2F0aW9uL3ZuZC5pbi10b3RvK2Nib3IESBXWNoSzhyNcD6QBdmh0dHBzOi8vYWdsZWRnZXIubG9jYWwCeCQzM2JjMmZkZC01N2JmLTQxM2UtYTQzYS1iYzQ2MjYyMDcwMzAGGmsRJEA6AAEAAqMBUDi4zrxFwUGCouNnJRRlOr0CZWFkbWluA1B9QLEbk+FCN4+GlOIeixspOgABAACiAQICWCDUY2kmutacFqfEPi56sfdRgg1snfP+BkBuUhBHwNAkAqBZAaKkZV90eXBleB9odHRwczovL2luLXRvdG8uaW8vU3RhdGVtZW50L3YxZ3N1YmplY3SBomRuYW1laXJlY29yZF9pZGZkaWdlc3ShZnNoYTI1NlggpPOHEfxj57DjgGJZrNsxx/Gvcck4gnHdKNI2p68F+ExpcHJlZGljYXRlo2dwYXlsb2FkpWd2ZXJzaW9uAmhjcml0ZXJpYaJjbWF4GMhmbWV0cmljamxhdGVuY3lfbXNoZGVhZGxpbmV4GDIwMjYtMTItMzFUMDA6MDA6MDAuMDAwWmhyZWNvcmRJZHgkMzNiYzJmZGQtNTdiZi00MTNlLWE0M2EtYmM0NjI2MjA3MDMwaXRvbGVyYW5jZaFqbGF0ZW5jeV9tcwppcmVjb3JkX2lkeCQzM2JjMmZkZC01N2JmLTQxM2UtYTQzYS1iYzQ2MjYyMDcwMzBqZW50cnlfdHlwZW5SRUNPUkRfVVBEQVRFRG1wcmVkaWNhdGVUeXBleC5odHRwczovL2FnbGVkZ2VyLmFpL3ByZWRpY2F0ZXMvcmVjb3JkLXN0YXRlL3YxWEAVDnDydVPLn9Mg9v73vP8W08H5rwy7wovZfGDYNAzAjSvCRDJfk0Pa24j/df8G8NM0MRSydFz71/9G2yQAMbAM",
         "signingKeyId": "15d63684b387235c",
         "valid": true
       }

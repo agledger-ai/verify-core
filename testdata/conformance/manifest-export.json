@@ -2,7 +2,7 @@
   "description": "EXPORT-kind conformance corpus for @agledger/verify-core verifyAuditExport. Each vector is a REAL /audit-export document produced by the AGLedger Server, then tamper-transformed; pass/fail + canonical FailureCode are asserted by the corpus runner.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-11-23T14:18:32.390Z",
+  "generatedAt": "2026-12-03T08:11:57.282Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
     "serverVersion": "3.0.0",
@@ -208,7 +208,7 @@
         "unsigned": 0,
         "skipped": 0
       },
-      "note": "POST /v1/records with autoActivate: RECORD_CREATED signs status and state, then two RECORD_STATE_CHANGE entries sign previousStatus/newStatus beside previousState/newState. The DRAFT to REGISTERED hop reads CREATED to CREATED on the display pair, so only the internal pair says what moved."
+      "note": "POST /v1/records with autoActivate: RECORD_CREATED signs status and state, and schemaRef {publisher, type, version, manifestDigest}, the registration the criteria were validated against; then two RECORD_STATE_CHANGE entries sign previousStatus/newStatus beside previousState/newState. The DRAFT to REGISTERED hop reads CREATED to CREATED on the display pair, so only the internal pair says what moved."
     },
     {
       "file": "export/lifecycle-state-tampered.json",
@@ -220,6 +220,17 @@
         "keysFile": "export/keys-oob.json"
       },
       "note": "Entry 2 row newState rewritten from REGISTERED to ACTIVE while the display pair still reads CREATED to CREATED. The internal state is in the signed payload, so the rewrite fails the payload binding."
+    },
+    {
+      "file": "export/schema-ref-tampered.json",
+      "kind": "export",
+      "expect": "fail",
+      "failureCode": "CHAIN_PAYLOAD_BINDING_MISMATCH",
+      "brokenAt": 1,
+      "options": {
+        "keysFile": "export/keys-oob.json"
+      },
+      "note": "Entry 1 (RECORD_CREATED) row schemaRef.version rewritten from 1 to 2. The creation entry signs schemaRef {publisher, type, version, manifestDigest}, the registration the criteria were validated against, so the rewrite fails the payload binding."
     },
     {
       "file": "export/valid-cert-agent-signature.json",
