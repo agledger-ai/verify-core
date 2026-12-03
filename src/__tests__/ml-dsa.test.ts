@@ -5,6 +5,8 @@ import { resolveKeyAlgorithm, runtimeCanCompute, sha256Hex, verifyCoseSign1, ver
 import { buildKeyRegistry, verifyChain } from '../chain.js';
 import type { NormalizedEntry, VerificationKey } from '../chain.js';
 import { ML_DSA_44_KAT, ML_DSA_65_KAT, ML_DSA_87_KAT } from '../ml-dsa-kats.js';
+import { computeKeyTrust } from '../key-statements.js';
+import { encodePayload, makeKey, row, signStatement, statement, T0, T1 } from './key-statements-helpers.js';
 
 /**
  * ML-DSA (FIPS 204) vault keys: pure ML-DSA with an empty context over the
@@ -92,5 +94,32 @@ describe.each(SETS)('$name', ({ type, name, alg, sigLength, kat }) => {
     const result = verifyChain([entry(first, 1, null), entry(second, 2, sha256Hex(first))], buildKeyRegistry([key]));
     expect(result.valid).toBe(true);
     expect(result.entries.map((e) => e.signature)).toEqual(['ok', 'ok']);
+  });
+});
+
+describe('key statements under ML-DSA-65', () => {
+  const walk = (keys: ReturnType<typeof row>[], statements: Parameters<typeof computeKeyTrust>[0]['statements'], anchor: string) =>
+    computeKeyTrust({ keys, statements, trustAnchors: [`sha256:${anchor}`] });
+
+  it('an Ed25519 key hands over to an ML-DSA-65 key through a succession both sign', () => {
+    const c = makeKey('Ed25519');
+    const n = makeKey('ML-DSA-65');
+    const genesis = statement('genesis', c, { signers: [c], activatedAt: T0 });
+    const succ = statement('succession', n, { endorser: c, signers: [c, n], activatedAt: T1 });
+    const trust = walk([row(c, T0), row(n, T1)], [genesis, succ], c.digest);
+    expect([...trust.trusted].sort()).toEqual([c.digest, n.digest].sort());
+    expect(trust.findings).toEqual([]);
+  });
+
+  it('an ML-DSA-65 statement signature under any other COSE alg is a finding', () => {
+    const c = makeKey('Ed25519');
+    const n = makeKey('ML-DSA-65');
+    const genesis = statement('genesis', c, { signers: [c], activatedAt: T0 });
+    const succ = statement('succession', n, { endorser: c, signers: [c, n], activatedAt: T1 });
+    // The subject's own signature, re-made under the EdDSA label.
+    const bad = { ...succ, cose: [succ.cose[0]!, signStatement(encodePayload(succ.payload), n, { alg: -8 })] };
+    const trust = walk([row(c, T0), row(n, T1)], [genesis, bad], c.digest);
+    expect([...trust.trusted]).toEqual([c.digest]);
+    expect(trust.findings.map((f) => f.code)).toContain('KEY_STATEMENT_INVALID');
   });
 });

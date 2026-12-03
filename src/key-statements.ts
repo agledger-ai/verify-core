@@ -80,7 +80,13 @@ export type KeyStatementKind = (typeof KEY_STATEMENT_KINDS)[number];
  * envelope's wider acceptance (RFC 9864 fully-specified code points) does not
  * apply to statements.
  */
-const STATEMENT_COSE_ALG: Readonly<Record<string, number>> = Object.freeze({ Ed25519: -8, ES256: -7 });
+const STATEMENT_COSE_ALG: Readonly<Record<string, number>> = Object.freeze({
+  Ed25519: -8,
+  ES256: -7,
+  'ML-DSA-44': -48,
+  'ML-DSA-65': -49,
+  'ML-DSA-87': -50,
+});
 
 const COSE_HEADER_ALG = 1;
 const COSE_HEADER_CTY = 3;
