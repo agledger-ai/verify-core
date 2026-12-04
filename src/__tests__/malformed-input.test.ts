@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { verifyAuditExport } from '../audit-export.js';
+import { NOT_A_RECORD_EXPORT, auditVaultExportKind, verifyAuditExport } from '../audit-export.js';
 import { underAdmittedKey } from './export-fixtures.js';
 import type { RecordAuditExportInput } from '../audit-export.js';
 import { buildKeyRegistry, verifyChain, type NormalizedEntry } from '../chain.js';
@@ -160,6 +160,20 @@ describe('malformed export rows are failure codes, not throws', () => {
     for (const doc of [null, 'x', { ...valid, exportMetadata: null }, { ...valid, entries: 'x' }]) {
       expect(() => verifyAuditExport(doc as unknown as RecordAuditExportInput)).toThrow(new TypeError(message));
     }
+  });
+
+  it('a page of a cross-record export is refused by name, not read as an empty chain', () => {
+    const valid = load('export/valid.json');
+    const page = { data: [], exportMetadata: valid.exportMetadata, verificationGuide: {} };
+    const bulk = { ...page, chainMetadata: { firstPosition: 1, lastPosition: 9, hashChainValid: true }, hasMore: false };
+    const schemaChain = { ...page, chainMetadata: { chain: 'org', checkpointKey: 'k', firstPosition: 1, lastPosition: 2 } };
+    expect(auditVaultExportKind(bulk)).toBe('bulk');
+    expect(auditVaultExportKind(schemaChain)).toBe('schema-chain');
+    expect(auditVaultExportKind(valid)).toBeNull();
+    expect(() => verifyAuditExport(bulk as unknown as RecordAuditExportInput)).toThrow(new TypeError(NOT_A_RECORD_EXPORT.bulk));
+    expect(() => verifyAuditExport(schemaChain as unknown as RecordAuditExportInput)).toThrow(/schema-chain\/export/);
+    // An export whose entries were removed is still a failed verdict.
+    expect(verifyAuditExport({ ...valid, entries: [] }).brokenAt?.code).toBe('CHAIN_EMPTY');
   });
 
   it('buildPredicateForRow reads a payload that is not an object as no projection', () => {

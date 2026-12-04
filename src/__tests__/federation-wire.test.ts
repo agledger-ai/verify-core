@@ -5,7 +5,7 @@
  * one is supplied. A wire is sealed here the way the Server seals it, from a
  * test sender key the walk under test never saw.
  */
-import { createHash, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, sign as edSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
@@ -17,6 +17,8 @@ import {
   type FederationKeyHistoryDocument,
   federationSignInput,
   normalizeFederationKey,
+  verifyFederationAck,
+  verifyFederationCoSign,
   type FederationWire,
 } from '../federation-wire.js';
 import { buildPredicateForRow } from '../primitives.js';
@@ -691,5 +693,29 @@ describe('a message sealed under an ML-DSA-87 or ES384 federation key', () => {
       expect(() => buildFederationKeyRegistry([{ hubId: HUB, publicKey: next.publicKey, history: altered as unknown as FederationKeyHistoryDocument }]))
         .toThrow(/subjectSignature does not verify/);
     });
+  });
+});
+
+describe('signatures a Server before 4.0.0 returned to its peer', () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const signerPublicKey = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const hex = (input: string) => edSign(null, Buffer.from(input, 'utf8'), privateKey).toString('hex');
+  const claim = { recordId: 'r1', outcome: 'accept', recommendation: 'SETTLE', outcomeHash: 'ab'.repeat(32), state: 'FULFILLED', performerHubId: 'hub-b', validUntil: '2026-11-01T00:00:00.000Z' };
+
+  it('verifies an Ed25519 counter-signature in hex, and fails an edited claim or signature', () => {
+    const counterSignature = hex(`agledger.federation.co-sign.v1:${canonicalizeJson(claim)}`);
+    expect(verifyFederationCoSign({ claim, counterSignature, signerPublicKey })).toEqual({ state: 'ok' });
+    expect(verifyFederationCoSign({ claim: { ...claim, outcome: 'reject' }, counterSignature, signerPublicKey })).toMatchObject({ state: 'invalid', code: 'FEDERATION_SIGNATURE_INVALID' });
+    const flipped = (counterSignature[0] === '0' ? '1' : '0') + counterSignature.slice(1);
+    expect(verifyFederationCoSign({ claim, counterSignature: flipped, signerPublicKey })).toMatchObject({ state: 'invalid' });
+    // The one spelling under an Ed25519 key is hex: base64url of the same bytes is refused.
+    expect(verifyFederationCoSign({ claim, counterSignature: Buffer.from(counterSignature, 'hex').toString('base64url'), signerPublicKey })).toMatchObject({ state: 'invalid' });
+  });
+
+  it('verifies an Ed25519 acknowledgement in hex, and not as another kind', () => {
+    const ack = { kind: 'ack', recordId: 'r1', value: 'FULFILLED', serverTimestamp: '2026-11-01T00:00:00.000Z' };
+    const serverSignature = hex(`agledger.federation.ack.v1:ack:r1:FULFILLED:2026-11-01T00:00:00.000Z`);
+    expect(verifyFederationAck({ ...ack, serverSignature, signerPublicKey })).toEqual({ state: 'ok' });
+    expect(verifyFederationAck({ ...ack, kind: 'signal', serverSignature, signerPublicKey })).toMatchObject({ state: 'invalid', code: 'FEDERATION_SIGNATURE_INVALID' });
   });
 });

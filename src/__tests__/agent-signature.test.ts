@@ -87,6 +87,17 @@ describe('agent signature re-check on live exports', () => {
     expect(result.optionalChecks.agent_signature).toBe('skipped_no_input');
   });
 
+  it('takes the key as an agent records it, { certId, publicKeyJwk }, and reads only the JWK', () => {
+    const bare = verifyAuditExport(loadExport('export-cert-lifecycle.json'), { agentKeys: [agentCert.publicKeyJwk] });
+    const wrapped = verifyAuditExport(loadExport('export-cert-lifecycle.json'), {
+      agentKeys: [{ certId: 'any', agentId: 'any', publicKeyJwk: agentCert.publicKeyJwk }],
+    });
+    expect(wrapped.agentSignatures).toEqual(bare.agentSignatures);
+    expect(wrapped.agentSignatures.verified).toBeGreaterThan(0);
+    expect(() => verifyAuditExport(loadExport('export-cert-lifecycle.json'), { agentKeys: [{ publicKeyJwk: { kty: 'RSA' } } as never] }))
+      .toThrow(/agentKeys\[0\] is not an agent cert key JWK/);
+  });
+
   it('with the cert key, every sealed agent signature on a cert-signed lifecycle verifies', () => {
     const result = verifyAuditExport(loadExport('export-cert-lifecycle.json'), {
       agentKeys: [agentCert.publicKeyJwk],

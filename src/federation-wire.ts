@@ -724,7 +724,7 @@ export interface FederationAckInput {
   value: string;
   serverTimestamp: string;
   serverSignature: string;
-  /** The signing Server's federation key, base64 SPKI DER (ML-DSA-87 or ES384). */
+  /** The signing Server's federation key: ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key a Server before 4.0.0 held (its signatures are 128 hex characters). */
   signerPublicKey: string;
 }
 
@@ -746,8 +746,8 @@ function checkPeerSignature(what: string, signerPublicKey: unknown, signature: u
   const invalid = (detail: string): FederationSignatureOutcome => ({ state: 'invalid', code: 'FEDERATION_SIGNATURE_INVALID', detail });
   const spki = typeof signerPublicKey === 'string' ? normalizeFederationKey(signerPublicKey) : null;
   const alg = spki === null ? null : federationKeyAlgorithm(spki);
-  if (spki === null || alg === null || alg.name === 'Ed25519') {
-    return invalid(`${what} names a signer key that is not an ML-DSA-87 or ES384 federation key (base64 SPKI DER).`);
+  if (spki === null || alg === null) {
+    return invalid(`${what} names a signer key that is not a federation key: ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key of a Server before 4.0.0.`);
   }
   if (!runtimeCanCompute(alg)) return { state: 'unsupported', detail: `${what} cannot be checked: ${cannotCompute(alg)}.` };
   const bytes = typeof signature === 'string' ? federationSignatureBytes(alg, signature) : null;

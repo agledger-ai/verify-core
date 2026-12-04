@@ -24,6 +24,7 @@ import {
   buildKeyRegistry,
   earliestKeyActivation,
   verifyChain,
+  type AgentKeyEntry,
   type CheckApplicability,
   type EvidenceBindingCounts,
   type HistorySealCounts,
@@ -319,7 +320,7 @@ export interface VerifyExportOptions {
    * entry signed, so where a key came from does not need to be trusted.
    * Anything that is not an agent cert key JWK throws `TypeError`.
    */
-  agentKeys?: ReadonlyArray<AgentPublicKeyJwk>;
+  agentKeys?: ReadonlyArray<AgentPublicKeyJwk | AgentKeyEntry>;
   /**
    * Federation keys of the Servers this one peers with, keyed by their hub id:
    * `{ [hubId]: publicKey }` or `[{ hubId, publicKey }]`, each key as base64
@@ -516,6 +517,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * option, and on `distrustedKeys` without `trustAnchors`. A malformed entry
  * inside a well-formed document is a failure code on that entry, never a throw.
  */
+/**
+ * Which of the Server's cross-record exports a document is, or null: a page
+ * of `GET /v1/audit-vault/export` (`'bulk'`) or of
+ * `GET /v1/audit-vault/schema-chain/export` (`'schema-chain'`). Both carry
+ * their entries in `data` beside `chainMetadata`, where a record's audit
+ * export carries `entries`. `verifyAuditExport` reads a record's audit export
+ * and refuses these by name.
+ */
+export function auditVaultExportKind(value: unknown): 'bulk' | 'schema-chain' | null {
+  if (!isRecord(value) || !Array.isArray(value.data) || !isRecord(value.chainMetadata) || 'entries' in value) return null;
+  return 'chain' in value.chainMetadata || 'checkpointKey' in value.chainMetadata ? 'schema-chain' : 'bulk';
+}
+
+/** What to verify in place of a cross-record export page. */
+export const NOT_A_RECORD_EXPORT: Readonly<Record<'bulk' | 'schema-chain', string>> = {
+  bulk:
+    'This is a page of GET /v1/audit-vault/export, the export across records, not one record\'s audit export, and no verdict was reached on it. A page holds part of each chain it touches. Verify a record with its GET /v1/records/{id}/audit-export document, or every chain at once with a dump directory and @agledger/verify.',
+  'schema-chain':
+    'This is a page of GET /v1/audit-vault/schema-chain/export, a schema-registry chain, not a record\'s audit export, and no verdict was reached on it. The schema-registry chains are verified from a dump directory with @agledger/verify.',
+};
+
 export function verifyAuditExport(
   exportData: RecordAuditExportInput,
   given: VerifyExportOptions = {},
@@ -527,6 +549,8 @@ export function verifyAuditExport(
     || (exportData.entries !== undefined && exportData.entries !== null && !Array.isArray(exportData.entries))) {
     throw new TypeError('Expected an /audit-export document: { exportMetadata: { recordId, ... }, entries: [...] }.');
   }
+  const otherExport = auditVaultExportKind(exportData);
+  if (otherExport !== null) throw new TypeError(NOT_A_RECORD_EXPORT[otherExport]);
   if ((options.trustAnchors === undefined || options.trustAnchors.length === 0)
     && options.distrustedKeys !== undefined && options.distrustedKeys.length > 0) {
     throw new TypeError('distrustedKeys act only inside the key-statement walk, which runs from trustAnchors; pass trustAnchors as well.');

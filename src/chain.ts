@@ -159,6 +159,19 @@ export function buildKeyRegistry(keys: readonly VerificationKey[]): KeyRegistry 
 export type AgentKeyRegistry = ReadonlyMap<string, string>;
 
 /**
+ * An agent cert key as an agent records it: the JWK under `publicKeyJwk`,
+ * beside whatever else the record keeps (`certId`, `agentId`). Only the JWK is
+ * read.
+ */
+export interface AgentKeyEntry {
+  publicKeyJwk: AgentPublicKeyJwk;
+  [field: string]: unknown;
+}
+
+const AGENT_JWK_SHAPES =
+  'Expected { kty: "AKP", alg: "ML-DSA-87" | "ML-DSA-65", pub }, { kty: "EC", crv: "P-384", x, y }, or for a cert issued before Server 4.0.0 { kty: "OKP", crv: "Ed25519", x }, each member base64url.';
+
+/**
  * Index caller-supplied agent cert keys by thumbprint. A key is matched to an
  * entry only through the thumbprint that entry signed, so a key supplied for
  * the wrong cert is never checked against it: it simply matches nothing.
@@ -166,20 +179,20 @@ export type AgentKeyRegistry = ReadonlyMap<string, string>;
  * is what binds it. Throws `TypeError` on anything that is not an agent cert
  * key JWK (see `AgentPublicKeyJwk`).
  */
-const AGENT_JWK_SHAPES =
-  'Expected { kty: "AKP", alg: "ML-DSA-87" | "ML-DSA-65", pub }, { kty: "EC", crv: "P-384", x, y }, or for a cert issued before Server 4.0.0 { kty: "OKP", crv: "Ed25519", x }, each member base64url.';
-
-export function buildAgentKeyRegistry(jwks: readonly AgentPublicKeyJwk[]): AgentKeyRegistry {
+export function buildAgentKeyRegistry(jwks: ReadonlyArray<AgentPublicKeyJwk | AgentKeyEntry>): AgentKeyRegistry {
   if (!Array.isArray(jwks)) {
     throw new TypeError(`agentKeys must be an array of agent cert key JWKs. ${AGENT_JWK_SHAPES}`);
   }
   const map = new Map<string, string>();
-  jwks.forEach((jwk, i) => {
+  jwks.forEach((given, i) => {
+    // An entry of the keys file an agent keeps: the JWK under `publicKeyJwk`.
+    const entry: unknown = given;
+    const jwk = (typeof entry === 'object' && entry !== null && 'publicKeyJwk' in entry ? (entry as AgentKeyEntry).publicKeyJwk : entry) as AgentPublicKeyJwk;
     const thumbprint = agentJwkThumbprint(jwk);
     const spki = agentJwkToSpki(jwk);
     if (thumbprint === null || spki === null) {
       throw new TypeError(
-        `agentKeys[${i}] is not an agent cert key JWK. ${AGENT_JWK_SHAPES} It is the publicKeyJwk sent at cert exchange (also the cnf.jwk claim inside the certJws).`,
+        `agentKeys[${i}] is not an agent cert key JWK. ${AGENT_JWK_SHAPES} It is the publicKeyJwk sent at cert exchange (also the cnf.jwk claim inside the certJws), bare or as { publicKeyJwk: {...} }.`,
       );
     }
     map.set(thumbprint, spki);

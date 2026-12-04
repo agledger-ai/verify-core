@@ -516,6 +516,10 @@ console.log(result.optionalChecks.agent_signature); // 'applied'
 console.log(result.agentSignatures); // e.g. { present: 6, verified: 6 }
 ```
 
+`agentKeys` takes each key bare, as above, or as an agent records it,
+`{ certId, publicKeyJwk: {...} }`: only `publicKeyJwk` is read. The file
+`agledger-verify --agent-keys` reads holds the same entries.
+
 A key is matched to an entry only through the thumbprint that entry signed, so
 a key for some other cert is never checked against it and where the key came
 from needs no trust. `present` counts entries carrying an agent signature and
@@ -623,6 +627,9 @@ verifyFederationCoSign({ claim, counterSignature, signerPublicKey });
 // { state: 'ok' } | { state: 'invalid', code: 'FEDERATION_SIGNATURE_INVALID', detail } | { state: 'unsupported', detail }
 ```
 
+A signature a Server before 4.0.0 made verifies the same way under its Ed25519
+key, in 128 hex characters.
+
 An acknowledgement covers
 `agledger.federation.ack.v1:<kind>:<recordId>:<value>:<serverTimestamp>`, with
 `kind` one of `ack` (a state transition, `value` the state), `signal` (`value`
@@ -641,6 +648,17 @@ stands. `buildFederationKeyRegistry` throws `FederationKeyHistoryError` (a
 `TypeError` with `code: 'FEDERATION_KEY_HISTORY_INVALID'`) when no key pinned
 for a hub is a key its history admits, which is also what a pin reads when the
 statement admitting it does not verify. Trusted keys are listed newest first.
+
+## Cross-record exports
+
+`verifyAuditExport` reads one record's audit export
+(`GET /v1/records/{id}/audit-export`). A page of
+`GET /v1/audit-vault/export` or `GET /v1/audit-vault/schema-chain/export`
+holds part of each chain it touches, and handing one to `verifyAuditExport`
+throws a `TypeError` that says which export it is. `auditVaultExportKind(doc)`
+answers `'bulk'`, `'schema-chain'` or `null` ahead of the call. Verify a record
+with its audit export, and every chain at once, the schema-registry chains
+included, with a dump directory and `@agledger/verify`.
 
 ## Verifying on a FIPS-locked host
 

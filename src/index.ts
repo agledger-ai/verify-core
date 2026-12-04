@@ -20,6 +20,7 @@ export {
 export type {
   AccountedEntry,
   AccountedEntryCode,
+  AgentKeyEntry,
   AgentKeyRegistry,
   KeySource,
   KeyTrustState,
@@ -38,7 +39,7 @@ export type {
   VerifyChainOptions,
 } from './chain.js';
 
-export { verifyAuditExport } from './audit-export.js';
+export { NOT_A_RECORD_EXPORT, auditVaultExportKind, verifyAuditExport } from './audit-export.js';
 export type {
   AuditExportEntryInput,
   RecordAuditExportInput,
