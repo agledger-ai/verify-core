@@ -286,6 +286,8 @@ export interface KeyTrust {
   closures: ReadonlyMap<string, readonly CountedClosure[]>;
   /** Non-fatal: see {@link KeyTrustNote}. */
   notes: KeyTrustNote[];
+  /** ML-DSA keys (`sha256:<hex>`) a trusted classical key handed over to, which the walk did not follow from it. */
+  successorPins: string[];
   /**
    * Non-fatal: statements of a dump that a `distrustedKeys` key signed, that
    * count for nothing, and that were stored before a key the walk trusts
@@ -1058,6 +1060,7 @@ export function computeKeyTrust(input: ComputeKeyTrustInput): KeyTrust {
     return cutoff === null || cutoff === undefined || (order === 'written' && s.storedMs >= cutoff.at);
   };
   const notes: KeyTrustNote[] = [];
+  const successorPins = new Set<string>();
   const accounted: KeyTrustNote[] = [];
 
   // Pass 1, then the closures it lets count.
@@ -1300,6 +1303,7 @@ export function computeKeyTrust(input: ComputeKeyTrustInput): KeyTrust {
     if (e !== null && trusted.has(e) && !trusted.has(s.subject) && !carries(e, s.subject)) {
       // Not a finding: the Server wrote an honest succession. The walk was
       // started from the wrong side of it.
+      successorPins.add(`sha256:${s.subject}`);
       notes.push({
         keyId: s.payload.subject.kid,
         statementId: s.check.id,
@@ -1441,6 +1445,7 @@ export function computeKeyTrust(input: ComputeKeyTrustInput): KeyTrust {
     undecided,
     findings,
     notes,
+    successorPins: [...successorPins].sort(),
     accounted,
     distrustSpans,
     source: statementInputs.length > 0 && statementInputs.every((st) => st.source === 'dump') ? 'dump' : 'document',
@@ -1691,17 +1696,54 @@ export type Verdict = 'trusted' | 'unanchored' | 'failed';
  * of its own; neither is trusted, and the result keeps `valid: false`. An
  * artifact in which the pin anchors even one key stays `failed`, since an
  * entry beside it under an unanchored key is a substitution.
+ *
+ * Pass `passesPinnedOn` as well: it reruns the same input with `trustAnchors`
+ * replaced by the list it is given and says whether that run is valid. A
+ * pinned run that failed, whose pin is a classical key that handed over to an
+ * ML-DSA key (`keyTrust.successorPins`), and whose rerun with those keys
+ * pinned beside it passes, is `unanchored` too: the pin predates the move to
+ * ML-DSA, and the only thing wrong is that a classical pin does not reach the
+ * keys after it. The pinned key itself signed the handover, so this is not a
+ * key from elsewhere; it is still not a trusted verdict, since nothing
+ * post-quantum links the pin to them. The result keeps `valid: false`.
  */
 export function verdictOf(
-  result: { valid: boolean; keyTrust: Pick<KeyTrustReport, 'status' | 'anchoredKeyIds'> },
+  result: { valid: boolean; keyTrust: Pick<KeyTrustReport, 'status' | 'anchoredKeyIds'> & Partial<Pick<KeyTrustReport, 'anchors' | 'successorPins'>> },
   passesUnpinned?: () => boolean,
+  passesPinnedOn?: (trustAnchors: string[]) => boolean,
 ): Verdict {
   if (!result.valid) {
     const pinNotMet = result.keyTrust.status === 'no_anchored_signature' && result.keyTrust.anchoredKeyIds.length === 0
       && passesUnpinned !== undefined && passesUnpinned();
-    return pinNotMet ? 'unanchored' : 'failed';
+    if (pinNotMet) return 'unanchored';
+    return pinPredatesSuccessors(result.keyTrust, passesPinnedOn) ? 'unanchored' : 'failed';
   }
   return result.keyTrust.status === 'walked' ? 'trusted' : 'unanchored';
+}
+
+/**
+ * Whether a failed pinned run failed only because its pin predates the move to
+ * ML-DSA: the walk names successor keys, and the same input passes with them
+ * pinned beside the anchors given.
+ */
+export function pinPredatesSuccessors(
+  keyTrust: Partial<Pick<KeyTrustReport, 'anchors' | 'successorPins'>>,
+  passesPinnedOn?: (trustAnchors: string[]) => boolean,
+): boolean {
+  const successors = keyTrust.successorPins ?? [];
+  return successors.length > 0 && passesPinnedOn !== undefined
+    && passesPinnedOn([...new Set([...(keyTrust.anchors ?? []), ...successors])]);
+}
+
+/**
+ * What to tell the holder of a pin that predates the move to ML-DSA (a result
+ * whose verdict is `unanchored`, `valid` false and `keyTrust.successorPins`
+ * not empty): what happened, that it is not evidence of tampering, and which
+ * key to confirm and pin.
+ */
+export function pinPredatesDetail(successorPins: readonly string[]): string {
+  const keys = successorPins.join(', ');
+  return `The trust anchor given is a key from before this Server moved to ML-DSA. It signed the handover to ${keys}, and a classical signature does not anchor an ML-DSA key, so the keys after it, and what they signed or retired, are not anchored from this pin. Nothing else failed: with ${successorPins.length === 1 ? 'that key' : 'those keys'} pinned as well, everything here verifies. This is not a trusted verdict and not evidence of tampering. Confirm the Server's current pin with its operator (it is the anchoredFrom an export states and the pin the installer prints) and verify again with it.`;
 }
 
 /**
@@ -1734,6 +1776,14 @@ export interface KeyTrustReport {
   /** Non-fatal notes from the walk (see {@link KeyTrustNote}); they never fail a verdict. */
   notes: KeyTrustNote[];
   /**
+   * The ML-DSA keys (`sha256:<hex>`) an anchored classical key handed over to
+   * in a succession the walk verified on the classical side and did not
+   * follow, since a classical signature admits no ML-DSA key. Not empty means
+   * the pin predates the move to ML-DSA: the keys after it, and what they
+   * signed, are unanchored from that pin alone (see {@link verdictOf}).
+   */
+  successorPins: string[];
+  /**
    * Non-fatal: the statements of a dump a `distrustedKeys` key signed that its
    * entry and a trusted key's retirement of it account for (see
    * {@link KeyTrust.accounted}). Listed, never a finding.
@@ -1763,6 +1813,7 @@ export function reportKeyTrust(registry: KeyRegistry, trust: KeyTrust | null, an
       undecidedKeyIds: [],
       findings: [],
       notes: [],
+      successorPins: [],
       accounted: [],
     };
   }
@@ -1781,6 +1832,7 @@ export function reportKeyTrust(registry: KeyRegistry, trust: KeyTrust | null, an
     undecidedKeyIds: ids('undecided'),
     findings: trust.findings,
     notes: trust.notes,
+    successorPins: trust.successorPins,
     accounted: trust.accounted,
   };
 }

@@ -254,9 +254,19 @@ the Server and take the export again.
 succession from a classical key to an ML-DSA key is signed by both; the walk
 takes the ML-DSA key's half, which leads back to the classical key, and gives
 the classical key's half no power to admit the ML-DSA key. Pin the ML-DSA key:
-from it the walk reaches every key before it. A walk pinned to a classical key
-stops there, reads the entries under later ML-DSA keys as unanchored, and says
-which key to pin in `keyTrust.notes`.
+from it the walk reaches every key before it.
+
+**A pin held since before the upgrade.** A walk pinned to a classical key
+stops at the handover: the ML-DSA key, what it signed and the retirement it
+signed for the old key are not anchored, and those read as failures
+(`CHAIN_SIGNING_KEY_UNANCHORED`, `KEY_CLOSURE_INVALID`). When the same input
+verifies with the handed-over key pinned as well, nothing else is wrong, and
+the result says so: `verdict` is `unanchored`, `valid` stays false,
+`keyTrust.successorPins` lists the keys to pin, and
+`pinPredatesDetail(result.keyTrust.successorPins)` is the sentence to show.
+Confirm the current pin with the Server's operator before using it; the keys
+named come from the artifact. Anything else wrong beside the stale pin still
+reads `failed`.
 
 A Server that signs with ES384 throughout (a FIPS host) writes no seal, and a
 verification that reaches no ML-DSA key is held to none.

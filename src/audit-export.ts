@@ -792,7 +792,7 @@ export function verifyAuditExport(
     verdict: sealedVerdict(verdictOf({ valid, keyTrust }, () => {
       const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
       return verifyAuditExport(exportData, unpinned).valid;
-    }), chain.historySeal),
+    }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal),
   };
 }
 

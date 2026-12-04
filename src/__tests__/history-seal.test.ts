@@ -172,6 +172,26 @@ describe('entries a classical key signed, held to the history seal', () => {
     expect(own.historySeal.sealed).toBe(0);
   });
 
+  it('a pin on the classical key from before the move to ML-DSA reads unanchored, not failed, and names the key to pin', () => {
+    const b = sealed();
+    const both = verifyAuditExport(b.exp, { trustAnchors: [`sha256:${b.classical.digest}`, `sha256:${b.pq.digest}`] });
+    expect(both.brokenAt).toBeUndefined();
+    expect(both.verdict).toBe('trusted');
+    const stale = verify(b, b.classical);
+    expect(stale.keyTrust.successorPins).toEqual([`sha256:${b.pq.digest}`]);
+    expect(stale.valid).toBe(false);
+    expect(stale.verdict).toBe('unanchored');
+  });
+
+  it('a stale pin does not excuse anything else: an altered entry under it is still failed', () => {
+    const b = sealed();
+    const entry = b.exp.entries[1]!;
+    entry.integrity.payloadHash = 'cc'.repeat(32);
+    const result = verify(b, b.classical);
+    expect(result.keyTrust.successorPins).toHaveLength(1);
+    expect(result.verdict).toBe('failed');
+  });
+
   it('with no trustAnchors nothing is held to a seal', () => {
     const b = sealed({ sealedAt: 2 });
     const result = verifyAuditExport(b.exp);

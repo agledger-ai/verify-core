@@ -67,6 +67,8 @@ export {
   spkiSha256,
   sealedVerdict,
   isPostQuantumKey,
+  pinPredatesDetail,
+  pinPredatesSuccessors,
   verdictOf,
   trustKeyFromDumpRow,
 } from './key-statements.js';
