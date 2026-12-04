@@ -82,3 +82,34 @@ describe('on a host that computes every algorithm this build supports', () => {
     expect(reruns.count).toBe(0);
   });
 });
+
+describe('on a host that computes every algorithm, the sites that judge a key before computing under it', () => {
+  it('resolve every key as they always have', async () => {
+    const { resolveKeyAlgorithm, resolveKeyAlgorithmOrHostRefused } = await import('../primitives.js');
+    const { makeKey } = await import('./key-statements-helpers.js');
+    const ed = makeKey('Ed25519').publicKey;
+    const keys = [
+      ed,
+      makeKey('ML-DSA-65').publicKey,
+      makeKey('ES384').publicKey,
+      Buffer.from(ed, 'base64').subarray(0, 40).toString('base64'),
+      generateKeyPairSync('x25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+    ];
+    for (const k of keys) expect(resolveKeyAlgorithmOrHostRefused(k)).toBe(resolveKeyAlgorithm(k));
+  });
+
+  it('a batched Ed25519 export reads trusted, and an ML-DSA history seal holds, with no rerun', async () => {
+    const { batched, pins } = await import('./batched-fixtures.js');
+    const { sealed } = await import('./history-seal-fixtures.js');
+    const { makeKey } = await import('./key-statements-helpers.js');
+    const b = batched(makeKey('Ed25519'));
+    expect(verifyAuditExport(b.exp, { trustAnchors: pins(b) }).verdict).toBe('trusted');
+    const mixed = batched(makeKey('ES384'), makeKey('Ed25519'));
+    expect(verifyAuditExport(mixed.exp, { trustAnchors: pins(mixed) }).verdict).toBe('trusted');
+    const s = sealed();
+    const r = verifyAuditExport(s.exp, { trustAnchors: [`sha256:${s.pq.digest}`] });
+    expect(r.verdict).toBe('trusted');
+    expect(r.historySeal.sealed).toBeGreaterThan(0);
+    expect(reruns.count).toBe(0);
+  });
+});

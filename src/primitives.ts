@@ -205,6 +205,21 @@ export function resolveKeyAlgorithm(
   return resolved;
 }
 
+/**
+ * {@link resolveKeyAlgorithm}, with a key this host refused to LOAD read as
+ * the algorithm its bytes declare (Ed25519 or ML-DSA, by structure, on a host
+ * whose own known-answer test says it does not compute that algorithm). For a
+ * site that judges a key before computing anything under it (a batched
+ * entry's own key, a batch head's key, a history seal's key), so a host
+ * refusal there reads as one, as it does for an entry's signature, and never
+ * as a malformed key. Garbage bytes still resolve `'unparseable'`, and a key
+ * of a type this build cannot compute still resolves `'unrecognized'`.
+ */
+export function resolveKeyAlgorithmOrHostRefused(publicKeyBase64: string): KeyAlgorithm | 'unparseable' | 'unrecognized' {
+  const resolved = resolveKeyAlgorithm(publicKeyBase64);
+  return resolved === 'unparseable' ? runtimeRefusedKey(publicKeyBase64) ?? resolved : resolved;
+}
+
 function resolveOnHost(publicKeyBase64: string): KeyAlgorithm | 'unparseable' | 'unrecognized' {
   const cached = KEY_ALG_CACHE.get(publicKeyBase64);
   if (cached !== undefined) return cached;

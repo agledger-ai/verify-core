@@ -49,6 +49,7 @@ import { instantMs } from './instant.js';
 import {
   describeUnsupportedAlgorithm,
   resolveKeyAlgorithm,
+  resolveKeyAlgorithmOrHostRefused,
   rfc9162LeafHash,
   runtimeCanCompute,
   verifyRfc9162Inclusion,
@@ -215,8 +216,10 @@ export function judgeHistorySeal(seal: HistorySealInput, keys: KeyRegistry, trus
 
   const key = keys.get(signingKeyId);
   if (!key) return bad(`No public key is available for history seal ${id}'s signing key ${signingKeyId}.`);
-  const algorithm = resolveKeyAlgorithm(key.spkiBase64);
-  if (typeof algorithm !== 'object' || !isPostQuantumKey(key.spkiBase64)) {
+  // An ML-DSA key this host refused to load is a host refusal, as it is for
+  // an entry's key, not a key of another type.
+  const algorithm = resolveKeyAlgorithmOrHostRefused(key.spkiBase64);
+  if (typeof algorithm !== 'object' || !algorithm.name.startsWith('ML-DSA')) {
     return bad(`History seal ${id} is signed by ${signingKeyId}, which is not an ML-DSA key; only an ML-DSA signature seals what classical keys signed.`);
   }
   if (key.trust === 'undecided' || !algorithm.verifiable || !runtimeCanCompute(algorithm)) {

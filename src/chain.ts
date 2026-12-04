@@ -40,6 +40,7 @@ import {
   decodePredicate,
   deepEqual,
   describeUnsupportedAlgorithm,
+  resolveKeyAlgorithmOrHostRefused,
   agentJwkThumbprint,
   agentJwkToSpki,
   agentKeyAlgorithm,
@@ -1503,7 +1504,9 @@ function judgeBatchedEntry(
   const { scopeId } = entry;
   const failed = (code: FailureCode, detail: string, state?: SignatureOutcome['state']): BatchedEntryJudgement =>
     ({ state: 'failed', result: fail(scopeId, position, code, detail, state) });
-  const keyAlg = resolveKeyAlgorithm(key.spkiBase64);
+  // Nothing is computed under the entry's own key here (its head is), so a
+  // key this host refused to load reads as the algorithm its bytes declare.
+  const keyAlg = resolveKeyAlgorithmOrHostRefused(key.spkiBase64);
   if (typeof keyAlg !== 'object') {
     return keyAlg === 'unrecognized'
       ? failed('CHAIN_UNSUPPORTED_ALGORITHM', `Key ${entry.signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`, 'unsupported')

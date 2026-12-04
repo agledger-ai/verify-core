@@ -24,7 +24,7 @@ import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from
 import { BATCH_HEAD_CTY, BATCH_LEAF_FORMAT, type BatchHeadRegistry, type BatchHeadVerdict } from './batch.js';
 import { distrustAccounts, placeInKeyWindow, type KeyRegistry } from './chain.js';
 import { STATEMENT_COSE_ALG, decodeSign1, sigStructure } from './key-statements.js';
-import { describeUnsupportedAlgorithm, resolveKeyAlgorithm, runtimeCanCompute, verifySignatureBytes } from './primitives.js';
+import { describeUnsupportedAlgorithm, resolveKeyAlgorithmOrHostRefused, runtimeCanCompute, verifySignatureBytes } from './primitives.js';
 
 /** A batch head as an artifact carries it. */
 export interface BatchHeadInput {
@@ -114,7 +114,9 @@ export function judgeBatchHead(head: BatchHeadInput, keys: KeyRegistry): BatchHe
   if (key.trust === 'undecided') {
     return withKey('unsupported', `Batch head ${id}'s key ${signingKeyId} is linked to a pinned anchor only through a key statement signed under an algorithm this host cannot compute, and ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
   }
-  const algorithm = resolveKeyAlgorithm(key.spkiBase64);
+  // A key whose bytes declare Ed25519 or ML-DSA and that this host refused to
+  // load is a host refusal, as it is for an entry's key, not a malformed key.
+  const algorithm = resolveKeyAlgorithmOrHostRefused(key.spkiBase64);
   if (typeof algorithm !== 'object') {
     return withKey(algorithm === 'unrecognized' ? 'unsupported' : 'invalid', `Batch head ${id}'s key ${signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
   }
