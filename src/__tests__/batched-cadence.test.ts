@@ -172,6 +172,15 @@ describe('an entry no head covers', () => {
     expect(result.valid).toBe(true);
     expect(result.entries[2]).toMatchObject({ valid: true, signature: 'pending' });
     expect(result.signatureCoverage).toMatchObject({ signed: 2, batched: 2, pending: 1 });
+    // Nothing verified it, so it is not among the verified entries.
+    expect(result).toMatchObject({ totalEntries: 3, verifiedEntries: 2 });
+  });
+
+  it('an export dated at the start of year 0000 dates nothing: the entry fails, and the call returns', () => {
+    const b = batched();
+    delete b.exp.entries[2]!.integrity.batch;
+    b.exp.exportMetadata.exportDate = '0000-01-01T00:00:00Z';
+    expect(verifyAuditExport(b.exp).brokenAt).toMatchObject({ position: 3, code: 'BATCH_UNATTESTED' });
   });
 
   it('fails BATCH_UNATTESTED once the export was cut longer after it than the grace', () => {
@@ -334,6 +343,13 @@ describe('judgeBatchHead on the payload', () => {
     expect(judgeBatchHead({ ...head, treeSize: 1, rootHash: root }, keys).state).toBe('ok');
     expect(judgeBatchHead({ ...head, treeSize: 2, rootHash: root }, keys).state).toBe('invalid');
     expect(judgeBatchHead({ ...head, treeSize: 1, rootHash: 'dd'.repeat(32) }, keys).state).toBe('invalid');
+  });
+
+  it('compares the registry\'s declared algorithm without case, as for an entry\'s key', () => {
+    const lower = buildKeyRegistry([{ keyId: key.kid, spkiBase64: key.publicKey, source: 'supplied', algorithm: 'ml-dsa-65' }]);
+    expect(judgeBatchHead(signHead(key, leaves), lower).state).toBe('ok');
+    const lying = buildKeyRegistry([{ keyId: key.kid, spkiBase64: key.publicKey, source: 'supplied', algorithm: 'Ed25519' }]);
+    expect(judgeBatchHead(signHead(key, leaves), lying).state).toBe('invalid');
   });
 
   it('never throws on a head that is not one', () => {

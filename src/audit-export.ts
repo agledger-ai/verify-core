@@ -35,6 +35,7 @@ import {
 import type { FailureCode } from './failures.js';
 import { instantMs, rfc3339Ms } from './instant.js';
 import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
+
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { assertKnownOptions } from './options.js';
 import { decodeCoseSign1, decodePredicate, type AgentPublicKeyJwk } from './primitives.js';
@@ -64,6 +65,9 @@ import {
 } from './key-statements.js';
 
 /** One entry of a `/audit-export` document. */
+/** 0000-01-01T00:00:00Z, the earliest instant an RFC 3339 string can spell. */
+const YEAR_ZERO_MS = -62_167_219_200_000;
+
 export interface AuditExportEntryInput {
   /** 1-based chain position. Current exports emit `chainPosition`; pre-v0.25 used `position`. */
   chainPosition?: number;
@@ -648,7 +652,9 @@ export function verifyAuditExport(
   const rawHeads: unknown = meta.batchHeads;
   const batchHeads = buildBatchHeadRegistry(Array.isArray(rawHeads) ? rawHeads.filter(isRecord) as unknown as BatchHeadInput[] : [], keys);
   const cutAt = typeof meta.exportDate === 'string' ? rfc3339Ms(meta.exportDate) : NaN;
-  const batchPendingSince = Number.isNaN(cutAt) ? null : new Date(cutAt - BATCH_PENDING_GRACE_SECONDS * 1000).toISOString();
+  // A date the grace would carry before year 0000 dates nothing.
+  const graceStart = cutAt - BATCH_PENDING_GRACE_SECONDS * 1000;
+  const batchPendingSince = Number.isNaN(cutAt) || graceStart < YEAR_ZERO_MS ? null : new Date(graceStart).toISOString();
 
   const chain = verifyChain(normalized, keys, {
     batchHeads,

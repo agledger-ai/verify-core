@@ -378,6 +378,11 @@ export interface ChainResult {
   scopeId: string;
   valid: boolean;
   totalEntries: number;
+  /**
+   * Entries that passed every check. A batched entry no head covers yet
+   * (`signature: 'pending'`) is not one: it counts toward `valid` and in
+   * `signatureCoverage.pending`, and not here.
+   */
   verifiedEntries: number;
   brokenAt?: { position: number; code: FailureCode; detail: string };
   entries: ChainEntryResult[];
@@ -628,6 +633,8 @@ export function verifyChain(
   const federationWire = { present: 0, verified: 0, failed: 0, afterRetirement: 0 };
   const evidenceBinding: EvidenceBindingCounts = { present: 0, verified: 0, clientHashed: 0, failed: 0 };
   let verifiedEntries = 0;
+  // Batched entries no head covers yet that passed every other check.
+  let awaitingHead = 0;
   let brokenAt: ChainResult['brokenAt'];
   const accounted: AccountedEntry[] = [];
 
@@ -708,8 +715,10 @@ export function verifyChain(
         keyId: entry.signingKeyId ?? '',
         detail: result.accounted.detail,
       });
-    } else if (result.valid) verifiedEntries++;
-    else if (!brokenAt && result.failure) {
+    } else if (result.valid) {
+      if (result.signature === 'pending') awaitingHead++;
+      else verifiedEntries++;
+    } else if (!brokenAt && result.failure) {
       brokenAt = { position: result.position, code: result.failure.code, detail: result.failure.detail };
     }
 
@@ -751,7 +760,7 @@ export function verifyChain(
 
   return {
     scopeId,
-    valid: verifiedEntries + accounted.length === sorted.length,
+    valid: verifiedEntries + accounted.length + awaitingHead === sorted.length,
     totalEntries: sorted.length,
     verifiedEntries,
     brokenAt,
@@ -943,7 +952,9 @@ function fail(
  * counts every signed entry (`signed = supplied + embedded`).
  */
 function failAfterSignature(entry: NormalizedEntry, result: ChainEntryResult, code: FailureCode, detail: string): ChainEntryResult {
-  return fail(entry.scopeId, result.position, code, detail, result.signature, result.keySource);
+  const failed = fail(entry.scopeId, result.position, code, detail, result.signature, result.keySource);
+  // The signature state survives a later failure, so how it was signed does too.
+  return result.batched === true ? { ...failed, batched: true } : failed;
 }
 
 function verifyEntry(

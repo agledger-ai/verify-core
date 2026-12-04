@@ -118,14 +118,17 @@ export function judgeBatchHead(head: BatchHeadInput, keys: KeyRegistry): BatchHe
   if (typeof algorithm !== 'object') {
     return withKey(algorithm === 'unrecognized' ? 'unsupported' : 'invalid', `Batch head ${id}'s key ${signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
   }
-  if (typeof key.algorithm === 'string' && key.algorithm !== algorithm.name) {
+  // Names compare without case, as they do for an entry's key.
+  if (typeof key.algorithm === 'string' && key.algorithm.toLowerCase() !== algorithm.name.toLowerCase()) {
     return withKey('invalid', `The key registry declares algorithm=${key.algorithm} for key ${signingKeyId}, but the key material is ${algorithm.name}.`);
+  }
+  // Before the alg label: a key this build or host cannot compute is not
+  // verified, and that is not tamper evidence, whatever label its head carries.
+  if (!algorithm.verifiable || !runtimeCanCompute(algorithm)) {
+    return withKey('unsupported', `Batch head ${id}'s key ${signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
   }
   if (sign1.alg !== STATEMENT_COSE_ALG[algorithm.name]) {
     return withKey('invalid', `Batch head ${id}'s protected-header alg is not the one key ${signingKeyId} (${algorithm.name}) signs under.`);
-  }
-  if (!algorithm.verifiable || !runtimeCanCompute(algorithm)) {
-    return withKey('unsupported', `Batch head ${id}'s key ${signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
   }
   // The distrust entry accounts for a head its key signed before a trusted
   // key retired it; the signature below still has to verify.
