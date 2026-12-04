@@ -21,6 +21,8 @@ import type { FailureCode } from './failures.js';
 import { rfc3339Ms } from './instant.js';
 import type { KeyTrustReport, PublishedKeyStatement, Verdict } from './key-statements.js';
 import { deepEqual, runtimeBelowFloor, type RuntimeBelowFloor, type Uncomputable } from './primitives.js';
+import type { WalkAnchorsReport } from './walk-anchors.js';
+import type { ChainHeldTo } from './walk-checkpoints.js';
 
 /** One entry row of a bulk or schema-chain export page (`data[]`, or an NDJSON `kind: 'entry'` line). */
 export interface ExportPageRow {
@@ -84,6 +86,14 @@ export interface BulkExportPage {
   heldBack?: boolean;
   holdbackSeconds?: number;
   retryAfterSeconds?: number | null;
+  /**
+   * The read-transparency manifest the page was logged under (an org admin's
+   * read). `queryHash` is the sha256 of the RFC 8785 form of the query's
+   * filter `{ agentId, cursor, from, limit, recordId, to }`.
+   */
+  bulkExport?: { exportBatchId?: string; manifestId?: string; recordCount?: number; queryHash?: string };
+  /** The same, one per org whose records the page read, under a platform key. */
+  bulkExports?: Array<{ orgId?: string; exportBatchId?: string; manifestId?: string; recordCount?: number; queryHash?: string }>;
 }
 
 /** One page of `GET /v1/audit-vault/schema-chain/export`, as JSON. An NDJSON page is read into this shape. */
@@ -167,6 +177,13 @@ export interface ExportChainResult {
   /** Why the chain is read as a slice. */
   sliceReason?: string;
   /**
+   * The last position the walk holds of the chain, and what holds it there:
+   * the page content, or a listed signed checkpoint (`checkpoints`) of that
+   * position. A chain the walk holds from position 1 to a position such a
+   * checkpoint signs is `whole` through that position.
+   */
+  heldTo: ChainHeldTo;
+  /**
    * The verification, as `verifyAuditExport` reads a record export of these
    * entries. On a slice, a verdict that would read `trusted` reads
    * `unanchored`: the run is not held to the chain's first entry or its tip.
@@ -203,6 +220,8 @@ export interface ExportWalkResultBase {
   /** The checks that could not be computed, over the whole walk. */
   uncomputable: Uncomputable;
   readTime: ExportReadTime;
+  /** The anchor documents given (`anchorDocuments`) against the walk's chains. */
+  anchors: WalkAnchorsReport;
   /** Per-entry fields the pages describe as unsigned display projections. */
   unsignedProjectionFields: string[];
   /** Present only when the running Node.js is older than `NODE_FLOOR`; see `VerifyExportResult.runtime`. */
@@ -491,6 +510,7 @@ export function walkResult(input: {
   findings: ExportWalkFinding[];
   walk: ExportWalkReport;
   readTime: { exportDate: string | null; source: 'option' | 'pages' | null };
+  anchors: WalkAnchorsReport;
   unsignedFields: string[];
 }): ExportWalkResultBase {
   const { chains, findings, walk } = input;
@@ -553,6 +573,7 @@ export function walkResult(input: {
         ? null
         : `${undated.length} batched ${undated.length === 1 ? 'entry carries' : 'entries carry'} no inclusion proof, and nothing gave the time the pages were read, so each fails BATCH_UNATTESTED, as on an export that states no read time. Give the time the last page was read as exportDate: an entry written within ${BATCH_PENDING_GRACE_SECONDS} seconds before it is read as waiting for its batch head, and one written earlier still fails.`,
     },
+    anchors: input.anchors,
     unsignedProjectionFields: input.unsignedFields,
     ...(belowFloor !== null ? { runtime: belowFloor } : {}),
   };
@@ -563,8 +584,13 @@ export function capSlice(result: VerifyExportResult): VerifyExportResult {
   return result.verdict === 'trusted' ? { ...result, verdict: 'unanchored' } : result;
 }
 
-/** The options `verifyAuditExport` reads, without the walk's own. */
-export function chainOptions<O extends VerifyExportOptions & { exportDate?: string }>(options: O): VerifyExportOptions {
-  const { exportDate: _date, ...rest } = options;
+/** The options `verifyAuditExport` reads, without the walk's own (the anchor documents go to each chain by its key). */
+export function chainOptions<O extends VerifyExportOptions & { exportDate?: string; checkpoints?: unknown }>(options: O): VerifyExportOptions {
+  const { exportDate: _date, checkpoints: _checkpoints, anchorDocuments: _documents, ...rest } = options;
   return rest;
+}
+
+/** How far a chain is held when no listed checkpoint was given for it. */
+export function heldByPages(lastPosition: number): ChainHeldTo {
+  return { position: lastPosition, by: 'page_content', checkpoint: null, checkpoints: [], detail: `Held to position ${lastPosition} by the page content.` };
 }

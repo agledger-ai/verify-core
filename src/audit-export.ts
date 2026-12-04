@@ -43,7 +43,8 @@ import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } f
 import { assertKnownOptions } from './options.js';
 import type { AcknowledgementReport, AnchorDocumentInput } from './anchors.js';
 import { readComplianceRecords, verifyAttestations, type AttestationReport, type ComplianceRecordInput } from './attestation.js';
-import { verifyCheckpointCoverage, verifyExportAnchors, type CheckpointCoverageReport, type ExportAnchorsReport } from './export-anchors.js';
+import { verifyCheckpointCoverage, verifyExportAnchors, type CheckpointCoverageReport, type ExportAnchorsReport, type ExportAnchorsWalkView } from './export-anchors.js';
+import { judgeListedCheckpoints, type ChainHeldTo, type ListedCheckpointView, type VaultCheckpointRow } from './walk-checkpoints.js';
 import { decodeCoseSign1, decodePredicate, anchorAlgorithms, hasComputableAnchor, isVerifyingAsIfHostComputed, runtimeBelowFloor, uncomputableAlgorithms, verifyAsIfHostComputed, type AgentPublicKeyJwk, type RuntimeBelowFloor, type Uncomputable } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
 import {
@@ -617,6 +618,18 @@ export const NOT_A_RECORD_EXPORT: Readonly<Record<'bulk' | 'schema-chain', strin
 export interface ChainReading {
   slice?: { startPosition: number; previousHash: string | null; openEnd?: boolean };
   identity?: (entries: ReadonlyArray<unknown>) => { recordId: string; finding?: NonNullable<VerifyExportResult['brokenAt']> };
+  /** What the walk adds to the anchor comparison: its judged-through time, the run it holds, its acknowledgements. */
+  anchors?: ExportAnchorsWalkView;
+  /**
+   * Signed checkpoints listed for the chain (GET /v1/audit-vault/checkpoints),
+   * held to its entries; `report` receives how far the chain is held, once
+   * per run, the outer run last.
+   */
+  listedCheckpoints?: {
+    rows: ReadonlyArray<{ row: VaultCheckpointRow; source: string }>;
+    view: ListedCheckpointView;
+    report: (heldTo: ChainHeldTo) => void;
+  };
 }
 
 const READINGS = new WeakMap<object, ChainReading>();
@@ -854,7 +867,10 @@ export function verifyAuditExport(
   );
   const positions = normalized.map((n) => n.chainPosition);
   const coverage = verifyCheckpointCoverage(meta.checkpointEvidence, positions);
-  const bucket = verifyExportAnchors(identity.recordId, meta.checkpointEvidence, normalized, anchorDocuments, keys, signingSince);
+  const bucket = verifyExportAnchors(identity.recordId, meta.checkpointEvidence, normalized, anchorDocuments, keys, signingSince, reading?.anchors);
+  const listed = reading?.listedCheckpoints !== undefined
+    ? judgeListedCheckpoints(identity.recordId, reading.listedCheckpoints.rows, normalized, keys, signingSince, reading.listedCheckpoints.view)
+    : null;
   const attestation = verifyAttestations(
     identity.recordId,
     normalized.map((n, i) => {
@@ -866,7 +882,7 @@ export function verifyAuditExport(
   );
   // Placed after every earlier export-level finding, so the break a result
   // names on an export without these inputs is unchanged.
-  const evidenceFindings = [coverage.finding, ...bucket.findings, ...attestation.findings]
+  const evidenceFindings = [coverage.finding, ...bucket.findings, ...attestation.findings, ...(listed?.findings ?? [])]
     .flatMap((f) => (f !== undefined ? [{ position: f.position, code: f.code, detail: f.detail }] : []));
   const firstBreak = chain.brokenAt
     ? { position: chain.brokenAt.position, code: chain.brokenAt.code, detail: chain.brokenAt.detail }
@@ -930,6 +946,8 @@ export function verifyAuditExport(
         return verifyAuditExport(exportData, unpinned).valid;
       }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal),
     );
+  // After every rerun above, so the outer run's report is the last one given.
+  if (listed !== null) reading?.listedCheckpoints?.report(listed.heldTo);
   const belowFloor = runtimeBelowFloor();
   const uncomputable: Uncomputable = {
     count: uncomputableCount,

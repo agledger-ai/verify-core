@@ -135,7 +135,20 @@ export function ed25519BulkPage(): BulkExportPage {
     heldBack: false,
     holdbackSeconds: 0,
     retryAfterSeconds: null,
+    // An org admin's unfiltered first page at the default size, logged as a read.
+    bulkExport: {
+      exportBatchId: '01a24300-0000-7000-8000-000000000001',
+      manifestId: '01a24300-0000-7000-8000-000000000002',
+      recordCount: new Set(rows.map((r) => r['record_id'])).size,
+      queryHash: queryHashOf({ agentId: null, cursor: null, from: null, limit: 100, recordId: null, to: null }),
+    },
   };
+}
+
+/** The `queryHash` a bulk page's read manifest carries: sha256 of the RFC 8785 form of the query's filter. */
+export function queryHashOf(filter: { agentId: string | null; cursor: string | null; from: string | null; limit: number; recordId: string | null; to: string | null }): string {
+  const ordered = { agentId: filter.agentId, cursor: filter.cursor, from: filter.from, limit: filter.limit, recordId: filter.recordId, to: filter.to };
+  return createHash('sha256').update(JSON.stringify(ordered), 'utf8').digest('hex');
 }
 
 /** The Ed25519 key's pin. */

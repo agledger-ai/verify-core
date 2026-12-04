@@ -68,6 +68,15 @@ export interface AnchorChainView {
   judgedThroughIat: number | null;
   /** The checkpoint envelopes the artifact carries for this chain, so an anchor holding the same bytes reads `same_bytes`. */
   checkpoints?: ReadonlyArray<{ chainPosition: number; coseSign1Sha256: string }>;
+  /**
+   * Set when the artifact holds a run of the chain rather than the chain
+   * from its first entry to its tip, as a page walk can. An anchor below
+   * `firstHeld` or above `lastHeld` (each set only when that end of the run
+   * is not the chain's own) is judged at no position and reads
+   * `chain_held_in_part`, with `reason` saying why the run ends there. Two
+   * anchors of one position over different tips are still a fork.
+   */
+  heldInPart?: { firstHeld?: number; lastHeld?: number; reason: string };
 }
 
 /** One `{ recordId, lo, hi, finding }` an acknowledgement signs. */
@@ -118,6 +127,7 @@ export type AnchorDisagreementCode = 'ANCHOR_CHAIN_CUT' | 'ANCHOR_CHAIN_REWRITTE
  * - `signed_after_read`: signed after the read time, so it may cover entries written since.
  * - `no_read_time`: above the last entry, and no read time is known to tell a cut from growth.
  * - `chain_not_held`: a checkpoint of a chain the artifact does not hold (an org-scoped dump).
+ * - `chain_held_in_part`: a checkpoint of a position outside the run of the chain the artifact holds (a page walk that holds the chain in part).
  */
 export type AnchorNotComparableReason =
   | 'not_an_anchor_document'
@@ -135,7 +145,8 @@ export type AnchorNotComparableReason =
   | 'outside_key_window'
   | 'signed_after_read'
   | 'no_read_time'
-  | 'chain_not_held';
+  | 'chain_not_held'
+  | 'chain_held_in_part';
 
 interface AnchorVerdictBase {
   source: string;
@@ -501,10 +512,23 @@ export function compareCheckpointAnchors(
       return;
     }
     const P = doc.claim.position;
+    const part = chain.heldInPart;
+    const outside = part !== undefined && ((part.firstHeld !== undefined && P < part.firstHeld) || (part.lastHeld !== undefined && P > part.lastHeld));
     const timed = chain.judgedThroughIat !== null && doc.claim.iat > chain.judgedThroughIat;
     const untimed = chain.judgedThroughIat === null && (chain.lastEntryPosition === null || P > chain.lastEntryPosition);
     const outcome = compareOne(doc, chain, byPosition);
     const unchecked = judged.state === 'refused' ? ` Its signature could NOT BE CHECKED on this host (key ${judged.key.keyId}) either.` : '';
+    if (outside) {
+      verdictAt[i] = {
+        ...base(input, doc.claim, doc.unsignedDisagreements),
+        kind: 'not_comparable',
+        reason: 'chain_held_in_part',
+        detail: `${input.source}: its checkpoint signs position ${P}, outside the run of the chain this artifact holds (${part.firstHeld ?? 1} to ${part.lastHeld ?? chain.lastEntryPosition ?? 'none'}): ${part.reason}${unchecked}`,
+      };
+      // A verified signed tip for its position still counts for the fork question.
+      if (judged.state === 'kept') kept.push({ i, doc, outcome: { kind: 'agree', how: 'same_tip', detail: '' } });
+      return;
+    }
     if (judged.state === 'refused' && !timed && !untimed) {
       const wouldBe = outcome.kind === 'agree' ? 'agree' : outcome.code;
       verdictAt[i] = {

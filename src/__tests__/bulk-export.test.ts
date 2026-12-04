@@ -150,8 +150,32 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
     const r = verifyBulkExport(livePages('bulk-to'), pinned);
     expect(r.walk.complete).toBe(true);
     expect(r.chains.every((c) => c.extent === 'slice')).toBe(true);
-    expect(r.chains[0]!.sliceReason).toBe('The query reads entries written up to 2026-12-04T06:09:29.200Z (its to filter, carried in the walk\'s cursors), so the chain\'s tip is not established.');
+    expect(r.chains[0]!.sliceReason).toBe('The query reads entries written up to 2026-12-04T06:09:29.200Z (its to filter), so the chain\'s tip is not established.');
+    expect(r.query).toMatchObject({ established: true, source: 'query_hash', filter: { to: '2026-12-04T06:09:29.200Z', from: null, limit: 20 } });
     expect(r.verdict).toBe('unanchored');
+  });
+
+  it('names the query a walk was served under from the pages\' queryHash', () => {
+    const r = verifyBulkExport(walk(), pinned);
+    expect(r.query).toMatchObject({ established: true, source: 'query_hash', filter: { from: null, to: null, recordId: null, agentId: '01a23f96-542a-7f2e-b7cc-dbb31732ca15', limit: 9 } });
+    expect(r.chains.every((c) => c.heldTo.by === 'page_content' && c.heldTo.position === c.lastPosition)).toBe(true);
+  });
+
+  it('reads a page with no cursor whose queryHash names no filter without a time bound as slices: a to bound is not ruled out', () => {
+    // The last page of the to-filtered walk, on its own: it was served under a to bound and carries no cursor.
+    const r = verifyBulkExport(livePages('bulk-to').slice(-1), pinned);
+    expect(r.walk.complete).toBe(true);
+    expect(r.query).toMatchObject({ established: false, source: null, filter: null });
+    expect(r.chains.every((c) => c.extent === 'slice' && (c.sliceReason ?? '').includes('do not establish the query'))).toBe(true);
+    expect(r.verdict).toBe('unanchored');
+  });
+
+  it('reads a page with no logged read and no cursor as slices', () => {
+    const page = walk().at(-1)!;
+    delete page.bulkExport;
+    const r = verifyBulkExport([page], pinned);
+    expect(r.query.established).toBe(false);
+    expect(r.chains.every((c) => c.extent === 'slice')).toBe(true);
   });
 
   it('reads a walk begun past its first page: chains it holds from position 1 are whole', () => {

@@ -796,7 +796,8 @@ const bulk = verifyBulkExport(walkIn('bulk-walk'), {
 console.log(bulk.verdict); // the worst chain's verdict, or null on a walk that holds no entry
 console.log(bulk.walk);    // { pages, entries, complete, incomplete: [...reasons], notes }
 for (const chain of bulk.chains) {
-  console.log(chain.chainKey, chain.extent, chain.result.verdict, chain.sliceReason ?? '');
+  // heldTo: the last position verified, held by the page content or a signed checkpoint
+  console.log(chain.chainKey, chain.extent, chain.heldTo.position, chain.heldTo.by, chain.result.verdict, chain.sliceReason ?? '');
 }
 
 const schema = verifySchemaChainExport(walkIn('schema-walk'), { trustAnchors: [pin] });
@@ -817,10 +818,36 @@ A chain the walk holds from position 1, in a walk read to its end, is
 from a later position (a `from` filter, or a walk begun past its first
 page), when the walk does not reach its end (`walk.incomplete` says why: a
 last page with a `nextCursor`, a held-back page, pages out of order or from
-another query), or when the query's `to` bound, which the walk's cursors
-carry, ends every chain at an instant. A slice's entries and the links
-between them are verified, and its verdict reads at best `unanchored`. A
-missing position inside a chain fails `CHAIN_POSITION_GAP`.
+another query), or when the query's `to` bound ends every chain at an
+instant. The walk's cursors carry the bound; a walk of one page carries no
+cursor, and its `bulkExport.queryHash` (the hash of the query's filter) is
+matched against the filters the page makes possible. `query` reports the
+filter the pages establish, and on a walk whose pages establish none every
+chain is a slice. A slice's entries and the links between them are
+verified, and its verdict reads at best `unanchored`. A missing position
+inside a chain fails `CHAIN_POSITION_GAP`.
+
+A walk verifies each chain through the last position it holds of it, and
+`chains[].heldTo` says what holds the chain there: `page_content`, or
+`signed_checkpoint` when a signed checkpoint of that position is given.
+Pass pages of `GET /v1/audit-vault/checkpoints` as `checkpoints`: each
+checkpoint filed under a chain the walk holds is verified (its claim, key,
+signature and key window) and held to the entry at its position, so a
+disagreement fails `CHECKPOINT_HASH_MISMATCH`. One signed before
+`exportDate` above the last entry of a chain whose tip the walk establishes
+fails `CHECKPOINT_ROW_MISSING`. A slice from position 1 whose last position
+a checkpoint signs is `whole` through that position.
+
+Anchor documents (`anchorDocuments`) are compared with the chain each
+signs, as on a record export, judged through `exportDate` less one second.
+With no `exportDate`, an anchor at or below the last entry the walk holds of
+its chain is judged and one above it is listed, as on a dump. On a slice,
+an anchor of a position outside the run the walk holds reads
+`chain_held_in_part`; two anchors of one position over different tips fail
+`ANCHOR_FORK` wherever they sit. The acknowledgements of lost history are
+the RESTORE_EPOCH entries of the platform-ops chain, when the walk holds it
+whole (a walk under a platform key). `anchors` reports every document's
+verdict and where the acknowledgements came from.
 
 Bulk pages state no read time. A batched entry the walk carries with no
 inclusion proof is read as waiting for its batch head when it was written
@@ -839,7 +866,10 @@ and the `org_id` it signs equal to `chainMetadata.orgId`. A stated
 position 1 to its end is held to the first page's `total`, `expectedEntries`
 and `checkpointEvidence`, taken whole from that page. A walk that starts
 above position 1 or stops early is a slice. The read time defaults to the
-latest `checkpointEvidence.evidenceReadAt` the pages state.
+latest `checkpointEvidence.evidenceReadAt` the pages state. Anchor documents
+are judged through the block's `anchorsJudgedThroughIat`, with its
+`acknowledgedRewinds`, when the walk applies the block, and through the read
+time otherwise.
 
 The Server's own fields (`chainMetadata.hashChainValid` on a bulk page,
 `chainIntegrity` and its reason on a schema page) are reported under

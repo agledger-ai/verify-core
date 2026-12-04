@@ -244,11 +244,11 @@ export type {
   RewindAcknowledgement,
 } from './anchors.js';
 export { verifyCheckpointCoverage, verifyExportAnchors } from './export-anchors.js';
-export type { CheckpointCoverageReport, ExportAnchorsReport, ExportEvidenceFinding } from './export-anchors.js';
+export type { CheckpointCoverageReport, ExportAnchorsReport, ExportAnchorsWalkView, ExportEvidenceFinding } from './export-anchors.js';
 export { CONTENT_BOUND_ENTRY_TYPES, CONTENT_HASH_PATTERN, readComplianceRecords, verifyAttestations } from './attestation.js';
 export type { AttestationEntryReport, AttestationFinding, AttestationReport, AttestationEntryView, ComplianceRecordInput } from './attestation.js';
 export { verifyBulkExport } from './bulk-export.js';
-export type { VerifyBulkExportOptions, VerifyBulkExportResult } from './bulk-export.js';
+export type { BulkWalkQuery, VerifyBulkExportOptions, VerifyBulkExportResult } from './bulk-export.js';
 export { schemaCheckpointKey, verifySchemaChainExport } from './schema-chain-export.js';
 export type { VerifySchemaChainExportOptions, VerifySchemaChainExportResult } from './schema-chain-export.js';
 export type {
@@ -263,3 +263,6 @@ export type {
   ExportWalkResultBase,
   SchemaChainExportPage,
 } from './export-pages.js';
+export { judgeListedCheckpoints } from './walk-checkpoints.js';
+export type { ChainHeldTo, ListedCheckpointFinding, ListedCheckpointOutcome, ListedCheckpointView, VaultCheckpointRow, VaultCheckpointsPage } from './walk-checkpoints.js';
+export type { WalkAcknowledgements, WalkAnchorsReport } from './walk-anchors.js';

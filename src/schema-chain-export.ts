@@ -19,7 +19,8 @@
  */
 import { createHash } from 'node:crypto';
 import { decode as cborDecode } from 'cborg';
-import { verifyExportChain, type RecordAuditExportInput, type VerifyExportOptions, type VerifyExportResult } from './audit-export.js';
+import type { AnchorVerdict } from './anchors.js';
+import { verifyExportChain, type ChainReading, type RecordAuditExportInput, type VerifyExportOptions, type VerifyExportResult } from './audit-export.js';
 import { STRICT_CBOR_DECODE } from './cbor-strict.js';
 import { rfc3339Ms } from './instant.js';
 import { assertKnownOptions } from './options.js';
@@ -30,6 +31,7 @@ import {
   chainOptions,
   decodeCursor,
   entryOfRow,
+  heldByPages,
   isRecord,
   mergePageMetadata,
   positionRange,
@@ -42,8 +44,35 @@ import {
   type ExportWalkResultBase,
   type SchemaChainExportPage,
 } from './export-pages.js';
+import {
+  assertWalkAnchorDocuments,
+  chainNotHeldVerdict,
+  groupAnchorDocuments,
+  judgedThroughOf,
+  readCheckpointPages,
+  walkAnchorsReport,
+  type WalkAcknowledgements,
+} from './walk-anchors.js';
+import { listedEnvelopeShas, type ChainHeldTo, type VaultCheckpointsPage } from './walk-checkpoints.js';
 
-export interface VerifySchemaChainExportOptions extends VerifyExportOptions {
+export interface VerifySchemaChainExportOptions extends Pick<VerifyExportOptions, 'publicKeys' | 'requireKeyId' | 'requireSuppliedKeys' | 'trustAnchors' | 'distrustedKeys' | 'agentKeys' | 'federationKeys' | 'allowAfterRetirement' | 'expectedEntryCount'> {
+  /**
+   * Anchor documents from the Server's anchor bucket, compared with the
+   * chain as on a record export. On a walk that applies the first page's
+   * `checkpointEvidence`, anchors are judged through its
+   * `anchorsJudgedThroughIat` and its `acknowledgedRewinds` account for what
+   * they cover; otherwise through the walk's read time (`exportDate`, else
+   * the latest `evidenceReadAt` the pages state) less one second, with no
+   * acknowledgement in reach. On a slice, an anchor outside the run the walk
+   * holds reads `chain_held_in_part`. A document of another chain reads
+   * `chain_not_held`.
+   */
+  anchorDocuments?: VerifyExportOptions['anchorDocuments'];
+  /**
+   * Pages of `GET /v1/audit-vault/checkpoints`; the rows filed under the
+   * chain's checkpoint key are held to it as `VerifyBulkExportOptions.checkpoints` describes.
+   */
+  checkpoints?: ReadonlyArray<VaultCheckpointsPage>;
   /**
    * When the last page of the walk was read (RFC 3339). Without it, the
    * latest `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state
@@ -74,7 +103,7 @@ export interface VerifySchemaChainExportResult extends ExportWalkResultBase {
   serverStatement: { chainIntegrity: boolean | null; chainIntegrityReason: string | null; brokenAtPosition: number | null; total: number | null };
 }
 
-const OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'exportDate'] as const satisfies ReadonlyArray<keyof VerifySchemaChainExportOptions>;
+const OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'anchorDocuments', 'checkpoints', 'exportDate'] as const satisfies ReadonlyArray<keyof VerifySchemaChainExportOptions>;
 
 const SCHEMA_CHECKPOINT_NAMESPACE = 'agledger:schema-chain-checkpoint:v1';
 
@@ -120,6 +149,8 @@ export function verifySchemaChainExport(
 ): VerifySchemaChainExportResult {
   assertKnownOptions('verifySchemaChainExport', options, OPTIONS);
   assertExportDate('verifySchemaChainExport', options.exportDate);
+  assertWalkAnchorDocuments('verifySchemaChainExport', options.anchorDocuments);
+  const listed = readCheckpointPages('verifySchemaChainExport', options.checkpoints);
   const read = readPages<SchemaChainExportPage>(pages, 'schema-chain', 'verifySchemaChainExport');
   const first = read[0]?.page;
   if (first === undefined) throw new TypeError('verifySchemaChainExport: the input holds no page.');
@@ -225,6 +256,12 @@ export function verifySchemaChainExport(
 
   const chains: ExportChainResult[] = [];
   let options$: VerifyExportOptions = chainOptions(options);
+  const documents = groupAnchorDocuments(options.anchorDocuments);
+  const walkJudged = judgedThroughOf(exportDate);
+  const verdicts: Array<AnchorVerdict & { chainKey: string | null }> = documents.unreadable.map((v) => ({ ...v, chainKey: null }));
+  let judgedThroughIat = walkJudged;
+  let judgedThroughSource: 'exportDate' | 'checkpointEvidence' | null = walkJudged === null ? null : options.exportDate !== undefined ? 'exportDate' : 'checkpointEvidence';
+  let acknowledgements: WalkAcknowledgements = { source: 'none', items: [], detail: 'The walk applies no checkpointEvidence block, so no acknowledgement of lost history is in reach and none accounts for a disagreement.' };
   if (rows.length > 0) {
     const slice = !complete;
     const cm = first.chainMetadata;
@@ -262,25 +299,66 @@ export function verifySchemaChainExport(
     };
     const startHash = byPosition.get(start)?.previousHash;
     const startLink = typeof startHash === 'string' ? startHash : null;
-    const result: VerifyExportResult = verifyExportChain(doc, options$, {
+    const first$ = range?.first ?? 0;
+    const last$ = range?.last ?? 0;
+    const sliceReason = slice
+      ? [
+          start > 1 ? `The walk holds positions ${start} to ${range?.last ?? start}; ${start === 2 ? 'position 1 is' : `positions 1 to ${start - 1} are`} not in it.` : null,
+          tipOpen ? 'The walk is not established as complete (see walk.incomplete), so the chain\'s tip is not established.' : null,
+        ].filter((x) => x !== null).join(' ')
+      : undefined;
+    const evidence = doc.exportMetadata.checkpointEvidence;
+    const blockJudged = isRecord(evidence) && typeof evidence['anchorsJudgedThroughIat'] === 'number' && Number.isSafeInteger(evidence['anchorsJudgedThroughIat'])
+      ? evidence['anchorsJudgedThroughIat']
+      : null;
+    if (blockJudged !== null) {
+      judgedThroughIat = blockJudged;
+      judgedThroughSource = 'checkpointEvidence';
+    }
+    if (isRecord(evidence)) {
+      acknowledgements = { source: 'checkpoint-evidence', items: [], detail: 'The acknowledgements of lost history are the ones the applied checkpointEvidence block lists; chains[0].result.acknowledgedRewinds reports each.' };
+    }
+    const rowsListed = listed?.get(checkpointKey) ?? [];
+    let heldTo: ChainHeldTo = heldByPages(last$);
+    const reading: ChainReading = {
       ...(slice ? { slice: { startPosition: start, previousHash: start > 1 ? startLink : null, openEnd: tipOpen } } : {}),
       identity: (list) => schemaChainIdentity(checkpointKey, statedOrgId, list),
-    });
+      anchors: {
+        judgedThroughIat: walkJudged,
+        ...(sliceReason !== undefined ? { heldInPart: { ...(start > 1 ? { firstHeld: first$ } : {}), ...(tipOpen ? { lastHeld: last$ } : {}), reason: sliceReason } } : {}),
+        checkpoints: listedEnvelopeShas(rowsListed),
+      },
+      ...(rowsListed.length > 0
+        ? { listedCheckpoints: { rows: rowsListed, view: { firstHeld: first$, lastHeld: last$, tipEstablished: !tipOpen, judgedThroughIat: blockJudged ?? walkJudged }, report: (h: ChainHeldTo) => { heldTo = h; } } }
+        : {}),
+    };
+    const docs = documents.byChain.get(checkpointKey);
+    const result: VerifyExportResult = verifyExportChain(doc, { ...options$, ...(docs !== undefined ? { anchorDocuments: docs } : {}) }, reading);
+    for (const v of result.anchors.verdicts) verdicts.push({ ...v, chainKey: checkpointKey });
+    // A run from position 1 that reaches a signed checkpoint is whole through it.
+    const whole = !slice || (start === 1 && heldTo.by === 'signed_checkpoint');
     chains.push({
       chainKey: checkpointKey,
       chain: 'schema',
-      firstPosition: range?.first ?? 0,
-      lastPosition: range?.last ?? 0,
-      extent: slice ? 'slice' : 'whole',
-      ...(slice ? { sliceReason: [
-        start > 1 ? `The walk holds positions ${start} to ${range?.last ?? start}; ${start === 2 ? 'position 1 is' : `positions 1 to ${start - 1} are`} not in it.` : null,
-        tipOpen ? 'The walk is not established as complete (see walk.incomplete), so the chain\'s tip is not established.' : null,
-      ].filter((x) => x !== null).join(' ') } : {}),
-      result: slice ? capSlice(result) : result,
+      firstPosition: first$,
+      lastPosition: last$,
+      extent: whole ? 'whole' : 'slice',
+      ...(!whole && sliceReason !== undefined ? { sliceReason } : {}),
+      heldTo,
+      result: whole ? result : capSlice(result),
     });
   } else {
     // Options are refused the same way whether or not the walk holds an entry.
     verifyExportChain({ exportMetadata: { recordId: checkpointKey, exportFormatVersion: '2.0', canonicalization: 'RFC8949-CDE' }, entries: [] }, chainOptions(options), {});
+  }
+
+  for (const [chainKey, docs] of documents.byChain) {
+    if (chainKey === checkpointKey && rows.length > 0) continue;
+    for (const d of docs) verdicts.push(chainNotHeldVerdict(chainKey, d, chainKey === checkpointKey ? 'The walk holds no entry of it.' : 'A schema-chain walk holds one chain.'));
+  }
+  if (listed !== null) {
+    const other = [...listed.entries()].filter(([key]) => key !== checkpointKey || rows.length === 0).reduce((sum, [, list]) => sum + list.length, 0);
+    if (other > 0) notes.push(`${other} listed checkpoint${other === 1 ? ' is' : 's are'} filed under chains the walk holds no entry of, and ${other === 1 ? 'was' : 'were'} not compared.`);
   }
 
   const cm = first.chainMetadata;
@@ -291,6 +369,7 @@ export function verifySchemaChainExport(
       findings,
       walk: { pages: read.length, entries: rows.length, complete, incomplete, notes },
       readTime: { exportDate, source: options.exportDate !== undefined ? 'option' : exportDate !== null ? 'pages' : null },
+      anchors: walkAnchorsReport({ given: (options.anchorDocuments?.length ?? 0) > 0, judgedThroughIat, judgedThroughSource, acknowledgements, verdicts }),
       unsignedFields: merged.unsignedFields,
     }),
     orgId,

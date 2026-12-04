@@ -10,8 +10,10 @@ import {
   compareCheckpointAnchors,
   verifyRewindAcknowledgements,
   type AcknowledgementReport,
+  type AnchorChainView,
   type AnchorComparison,
   type AnchorDocumentInput,
+  type RewindAcknowledgement,
 } from './anchors.js';
 import type { FailureCode } from './failures.js';
 import { sha256Hex } from './primitives.js';
@@ -106,9 +108,25 @@ export function verifyCheckpointCoverage(
 }
 
 /**
+ * What a page walk adds to one chain's anchor comparison, where the chain
+ * came from pages rather than from a record export.
+ */
+export interface ExportAnchorsWalkView {
+  /** The latest signed iat judged when the evidence block states no `anchorsJudgedThroughIat`; null for none. */
+  judgedThroughIat: number | null;
+  /** The run the walk holds, when it holds the chain in part. */
+  heldInPart?: AnchorChainView['heldInPart'];
+  /** Acknowledgements of lost history read beside the export's own (a walk's platform-ops chain). */
+  acknowledgements?: readonly RewindAcknowledgement[];
+  /** Checkpoint envelopes the walk holds for the chain beside the evidence block's. */
+  checkpoints?: AnchorChainView['checkpoints'];
+}
+
+/**
  * Verify the acknowledgements `checkpointEvidence.acknowledgedRewinds` lists,
  * then compare the supplied anchor documents with the export's chain, judging
- * only anchors signed at or before `anchorsJudgedThroughIat`.
+ * only anchors signed at or before `anchorsJudgedThroughIat` (or, on a walk
+ * whose block states none, the walk's own judged-through time).
  */
 export function verifyExportAnchors(
   chainKey: string,
@@ -117,10 +135,12 @@ export function verifyExportAnchors(
   documents: readonly AnchorDocumentInput[] | undefined,
   keys: KeyRegistry,
   signingSince: string | null,
+  walk?: ExportAnchorsWalkView,
 ): { anchors: ExportAnchorsReport; acknowledgedRewinds: AcknowledgementReport; findings: ExportEvidenceFinding[] } {
   const ev = isRecord(evidence) ? evidence : {};
   const acks = verifyRewindAcknowledgements(ev['acknowledgedRewinds'], chainKey, keys, signingSince);
-  const judged = ev['anchorsJudgedThroughIat'];
+  const stated = ev['anchorsJudgedThroughIat'];
+  const judged = typeof stated === 'number' && Number.isSafeInteger(stated) ? stated : walk?.judgedThroughIat ?? null;
   const cp = isRecord(ev['checkpoint']) ? ev['checkpoint'] : null;
   const cpAt = cp !== null && Number.isSafeInteger(cp['chainPosition']) ? cp['chainPosition'] as number : null;
   const cpSha = cp !== null && typeof cp['coseSign1'] === 'string' ? sha256Hex(Buffer.from(cp['coseSign1'], 'base64')) : null;
@@ -131,11 +151,12 @@ export function verifyExportAnchors(
       chainKey,
       entries,
       lastEntryPosition: held,
-      judgedThroughIat: typeof judged === 'number' && Number.isSafeInteger(judged) ? judged : null,
-      checkpoints: cpAt !== null && cpSha !== null ? [{ chainPosition: cpAt, coseSign1Sha256: cpSha }] : [],
+      judgedThroughIat: judged,
+      checkpoints: [...(cpAt !== null && cpSha !== null ? [{ chainPosition: cpAt, coseSign1Sha256: cpSha }] : []), ...(walk?.checkpoints ?? [])],
+      ...(walk?.heldInPart !== undefined ? { heldInPart: walk.heldInPart } : {}),
     },
     keys,
-    acks.acknowledgements,
+    [...acks.acknowledgements, ...(walk?.acknowledgements ?? [])],
   );
   let embedded: ExportAnchorsReport['embeddedCheckpoint'] = null;
   if (cpAt !== null && (documents?.length ?? 0) > 0) {
