@@ -11,6 +11,8 @@ import {
   type NormalizedEntry,
 } from '../chain.js';
 import type { FailureCode } from '../failures.js';
+import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
+import { sha256Hex } from '../primitives.js';
 
 /**
  * When an entry with no signing key id is a break (CHAIN_ENTRY_UNSIGNED) and
@@ -320,5 +322,66 @@ describe('the checkpoint rule and its helpers', () => {
     for (const blank of [undefined, null, '', 'garbage', 7, '2026-09-01T00:00:00', '2026-02-30T00:00:00.000000Z']) {
       expect(writtenWhileSigning(blank, window.activatedAt)).toBe(true);
     }
+  });
+});
+
+describe('an unsigned entry is classified by its null signingKeyId, whatever its envelope carries', () => {
+  /**
+   * Re-encode an unsigned entry's envelope with another header `alg` and
+   * another zero-filled signature length, relinking it to `previousHash`.
+   */
+  function reEncode(coseSign1: string, alg: number, signatureLength: number, previousHash: string | null): string {
+    const [protectedBstr, unprotectedHeader, payload] = cborDecode(Buffer.from(coseSign1, 'base64'), {
+      useMaps: true,
+      tags: { 18: (inner: () => unknown) => inner() },
+    }) as [Uint8Array, unknown, Uint8Array];
+    const header = cborDecode(protectedBstr, { useMaps: true }) as Map<number, unknown>;
+    header.set(1, alg);
+    const claim = header.get(-65537) as Map<number, unknown>;
+    claim.set(2, previousHash === null ? null : Uint8Array.from(Buffer.from(previousHash, 'hex')));
+    const inner = cborEncode([cborEncode(header, rfc8949EncodeOptions), unprotectedHeader, payload, new Uint8Array(signatureLength)], rfc8949EncodeOptions);
+    return Buffer.concat([Buffer.from([0xd2]), Buffer.from(inner)]).toString('base64');
+  }
+
+  /** unsigned.json with each entry's envelope under the given `alg` and sentinel length, hashes relinked. */
+  function unsignedAs(shapes: ReadonlyArray<{ alg: number; length: number }>): RecordAuditExportInput {
+    const exp = load('export/unsigned.json');
+    let previous: string | null = null;
+    exp.entries.forEach((e, i) => {
+      const shape = shapes[i] ?? shapes.at(-1)!;
+      const coseSign1 = reEncode(e.integrity.coseSign1!, shape.alg, shape.length, previous);
+      const payloadHash = sha256Hex(Buffer.from(coseSign1, 'base64'));
+      e.integrity = { ...e.integrity, coseSign1, payloadHash, previousHash: previous };
+      previous = payloadHash;
+    });
+    delete exp.exportMetadata.checkpointEvidence;
+    return exp;
+  }
+
+  const OLD = { alg: -8, length: 64 };
+  const ML_DSA_87 = { alg: -50, length: 4627 };
+  const ES384 = { alg: -35, length: 96 };
+
+  it('reads an ML-DSA-87 shaped unsigned entry (alg -50, 4627 zero bytes) as reduced coverage', () => {
+    const result = verifyAuditExport(unsignedAs([ML_DSA_87]));
+    expect(result.valid).toBe(true);
+    expect(result.signatureCoverage).toMatchObject({ signed: 0, skipped: 3 });
+  });
+
+  it('reads one chain that holds both the Ed25519 shaped and the ML-DSA-87 shaped unsigned entries', () => {
+    const result = verifyAuditExport(unsignedAs([OLD, ML_DSA_87, ES384]));
+    expect(result.valid).toBe(true);
+    expect(result.entries.map((e) => e.signature)).toEqual(['skipped', 'skipped', 'skipped']);
+  });
+
+  it('does not read a zero-filled signature as unsigned when the entry names a key', () => {
+    const exp = load('export/valid.json');
+    const [keyId] = Object.keys(exp.exportMetadata.signingKeyWindows ?? {});
+    const unsigned = unsignedAs([ML_DSA_87]);
+    unsigned.exportMetadata.signingPublicKeys = exp.exportMetadata.signingPublicKeys;
+    unsigned.entries[0]!.integrity = { ...unsigned.entries[0]!.integrity, signingKeyId: keyId! };
+    const result = verifyAuditExport(unsigned, { publicKeys: load<Record<string, string>>('export/keys-oob.json') });
+    expect(result.valid).toBe(false);
+    expect(result.brokenAt?.position).toBe(1);
   });
 });
