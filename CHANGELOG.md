@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-04
+
+Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and an announced issuer change appear only in a 4.0.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.
+
 ### Added
 
 - **ML-DSA vault keys (NIST FIPS 204).** ML-DSA-44, -65 and -87 keys, published as SPKI, verify under COSE `alg` -48, -49 and -50: pure ML-DSA with an empty context over the `Sig_structure`. The algorithm is taken from the key, a header `alg` that differs is `alg-mismatch`, and the unsigned sentinel is all zeros at the parameter set's signature length. Each set carries a known-answer vector, so a Node.js build without ML-DSA reports `CHAIN_UNSUPPORTED_ALGORITHM` rather than a failed signature, including when it cannot load the key at all. Chain entries, checkpoints, key statements, read-log checkpoints and Receipts all take it; agent signatures and federation stay Ed25519.
@@ -17,6 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **`verifyFederationAck` and `verifyFederationCoSign`.** The acknowledgement a receiving Server returns (`serverSignature`) and a co-sign counter-signature verify offline under that Server's ML-DSA-87 or ES384 federation key, each over its own domain, with the failure code `FEDERATION_SIGNATURE_INVALID`.
 - **`FederationKeyHistoryError`**, the `TypeError` `buildFederationKeyRegistry` throws for a key history that does not hold for its pin, carrying `code: 'FEDERATION_KEY_HISTORY_INVALID'`.
 - The conformance corpus is regenerated from Server 4.0.0 and gains a federation kind (`manifest-federation.json`), run here with the export kind. Every vector names the algorithms it needs, and the runners skip a vector only when this host cannot compute one of them.
+- **`verifyAuditExport` verifies the checkpoint an export embeds (`exportMetadata.checkpointEvidence.checkpoint`).** The entry at the checkpoint's position must exist and carry its tip hash, its signed claim must agree with it, and its signature must verify under a key resolved and anchored like the entries' keys, inside that key's window. The codes and their order are the ones a dump's checkpoints are held to. The checkpoint is signed, so it holds the chain's length where the stated counts cannot. `result.checkpointEvidence` reports its position and state, and `optionalChecks.checkpoint_evidence` whether it ran.
+- **`verifyAuditExport` verifies Receipts on a `?receipts=true` export.** Each `integrity.receipt` must verify under the key its kid names and include the entry's own envelope at its position; one that does not, or one missing from only some entries, fails the new code `RECEIPT_INVALID`. `result.receipts` counts them; `optionalChecks.receipts` says whether any were present.
+- **`decodeSignedClaim` and `uuidSubjectDigest`**, the claim decoding a dump verifier holds checkpoints and read-log leaves to, now exported from here.
+- Export input types carry the fields Server 4.0.0 adds: `exportMetadata.schemaRef`, `schemaBinding` and `checkpointEvidence`, and per entry `integrity.valid`, `receipt`, `schemaBinding` and `contentBinding`. The Server's verdicts among them are never read as one. The signed `schemaRef` on a creation entry, and `contentHash` and `attestedAt` on a `COMPLIANCE_ATTESTATION` entry, are held to the entry's signature by the payload-binding check.
+- Failure codes `CHAIN_ISSUER_CHANGE_UNEXPLAINED` (an entry signed under an issuer no announced change accounts for) and `TENANT_READ_OIDC_MISMATCH` (a read-log row whose OIDC identity columns differ from the person its leaf signs), for a dump verifier to report.
 
 ### Changed
 
@@ -25,21 +34,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **A result with entries under a classical key no seal covers reads `unanchored`**, where the walk reaches an ML-DSA key. The entries stay valid.
 - **A federation key statement that does not verify takes no part in the walk.** `buildFederationKeyRegistry` used to refuse the whole history; it now leaves out that statement and the keys it alone links, as the Server does, and refuses only a history that admits none of the pinned keys. Trusted keys are returned newest first.
 - **`KeyTrust` gains `closures`**, each key's counting closures signed by a trusted key, and a closure payload can carry `history`.
-
-## [2.3.0] - 2026-12-03
-
-Reads the exports and dumps of AGLedger Server 3.1.0. An embedded checkpoint and an announced issuer change appear only in a 3.1.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.
-
-### Added
-
-- **`verifyAuditExport` verifies the checkpoint an export embeds (`exportMetadata.checkpointEvidence.checkpoint`).** The entry at the checkpoint's position must exist and carry its tip hash, its signed claim must agree with it, and its signature must verify under a key resolved and anchored like the entries' keys, inside that key's window. The codes and their order are the ones a dump's checkpoints are held to. The checkpoint is signed, so it holds the chain's length where the stated counts cannot. `result.checkpointEvidence` reports its position and state, and `optionalChecks.checkpoint_evidence` whether it ran.
-- **`verifyAuditExport` verifies Receipts on a `?receipts=true` export.** Each `integrity.receipt` must verify under the key its kid names and include the entry's own envelope at its position; one that does not, or one missing from only some entries, fails the new code `RECEIPT_INVALID`. `result.receipts` counts them; `optionalChecks.receipts` says whether any were present.
-- **`decodeSignedClaim` and `uuidSubjectDigest`**, the claim decoding a dump verifier holds checkpoints and read-log leaves to, now exported from here.
-- Export input types carry the fields Server 3.1.0 adds: `exportMetadata.schemaRef`, `schemaBinding` and `checkpointEvidence`, and per entry `integrity.valid`, `receipt`, `schemaBinding` and `contentBinding`. The Server's verdicts among them are never read as one. The signed `schemaRef` on a creation entry, and `contentHash` and `attestedAt` on a `COMPLIANCE_ATTESTATION` entry, are held to the entry's signature by the payload-binding check.
-- Failure codes `CHAIN_ISSUER_CHANGE_UNEXPLAINED` (an entry signed under an issuer no announced change accounts for) and `TENANT_READ_OIDC_MISMATCH` (a read-log row whose OIDC identity columns differ from the person its leaf signs), for a dump verifier to report.
-
-### Changed
-
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
 
 ## [2.2.0] - 2026-11-23
