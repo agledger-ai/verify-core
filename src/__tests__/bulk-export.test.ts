@@ -327,21 +327,25 @@ describe('verifyBulkExport: batched entries and the read time', () => {
     expect(rowsOf(pages).filter((r) => r.row.batch !== undefined).length).toBeGreaterThan(40);
     const r = verifyBulkExport(pages, pinned);
     expect(r.verdict).toBe('trusted');
-    expect(r.readTime).toEqual({ exportDate: null, source: null, undated: [], detail: null });
+    // The live pages predate exportMetadata.exportDate: nothing dates them.
+    expect(r.readTime).toMatchObject({ exportDate: null, source: null, undated: [], detail: null });
+    expect(r.readTime.chains).toHaveLength(26);
+    expect(r.readTime.chains.every((c) => c.exportDate === null && c.source === null)).toBe(true);
   });
 
   it('with no read time, fails each proofless entry BATCH_UNATTESTED and names what resolves it', () => {
     const r = verifyBulkExport(pending(), pinned);
     expect(r.verdict).toBe('failed');
     expect(r.readTime.undated).toEqual(NEWEST.map((chainKey) => ({ chainKey, position: 1 })));
-    expect(r.readTime.detail).toBe('3 batched entries carry no inclusion proof, and nothing gave the time the pages were read, so each fails BATCH_UNATTESTED, as on an export that states no read time. Give the time the last page was read as exportDate: an entry written within 300 seconds before it is read as waiting for its batch head, and one written earlier still fails.');
+    expect(r.readTime.detail).toBe('3 batched entries carry no inclusion proof on a page that states no read time (exportMetadata.exportDate, which a Server from 4.0.0 writes on every page), and none was given, so each fails BATCH_UNATTESTED, as on an export that states no read time. Give the time the last page was read as exportDate: an entry written within 300 seconds before it is read as waiting for its batch head, and one written earlier still fails.');
     expect(chainOf(r, NEWEST[0]!).result.entries[0]?.code).toBe('BATCH_UNATTESTED');
   });
 
   it('with a read time inside the grace, reads them as waiting for their batch head', () => {
     const r = verifyBulkExport(pending(), { ...pinned, exportDate: '2026-12-04T17:26:00Z' });
     expect(r.valid).toBe(true);
-    expect(r.readTime).toEqual({ exportDate: '2026-12-04T17:26:00Z', source: 'option', undated: [], detail: null });
+    expect(r.readTime).toMatchObject({ exportDate: '2026-12-04T17:26:00Z', source: 'option', undated: [], detail: null });
+    expect(r.readTime.chains.every((c) => c.exportDate === '2026-12-04T17:26:00Z' && c.source === 'option')).toBe(true);
     for (const id of NEWEST) {
       // A chain whose only entry still waits for its batch head holds no
       // signature that verified, so it reads unanchored, as on a record export.
@@ -361,6 +365,91 @@ describe('verifyBulkExport: batched entries and the read time', () => {
 
   it('refuses a read time that is not RFC 3339', () => {
     expect(() => verifyBulkExport(walk(), { exportDate: '2026-12-04' })).toThrow(TypeError);
+  });
+});
+
+describe('verifyBulkExport: each page\'s own read time', () => {
+  /** The pages with `exportMetadata.exportDate` set, one instant per page. */
+  const dated = (pages: BulkExportPage[], at: (page: number) => string | undefined): BulkExportPage[] => {
+    pages.forEach((p, i) => {
+      const t = at(i);
+      if (t === undefined) delete p.exportMetadata.exportDate;
+      else p.exportMetadata.exportDate = t;
+    });
+    return pages;
+  };
+  const NEWEST = ['01a24216-dc97-7147-8303-787463806990', '01a24216-dd6d-7b6d-92ab-f8407afe2e86', '01a24216-ddd1-761a-91c4-af9cd2723bde'];
+  /** The last row of page 7 (written 06:10:38.630Z), served without its proof. */
+  const earlyPending = (): { pages: BulkExportPage[]; row: { recordId: string; position: number } } => {
+    const pages = walk();
+    const row = pages[6]!.data.at(-1)!;
+    expect(row.batch).toBeDefined();
+    delete row.batch;
+    return { pages, row: { recordId: row.recordId as string, position: row.chainPosition as number } };
+  };
+
+  it('judges a row served without a proof against the read time of the page it is on, with nothing passed', () => {
+    const { pages, row } = earlyPending();
+    // Page 7 read at 06:12, inside the row's grace; page 8 read at 17:26, long after it.
+    const r = verifyBulkExport(dated(pages, (i) => (i === 7 ? '2026-12-04T17:26:00Z' : '2026-12-04T06:12:00Z')), pinned);
+    expect(r.valid).toBe(true);
+    expect(chainOf(r, row.recordId).result.entries.find((e) => e.position === row.position)).toMatchObject({ valid: true, signature: 'pending' });
+    expect(r.readTime).toMatchObject({ exportDate: '2026-12-04T17:26:00Z', source: 'pages', undated: [], detail: null });
+    // A chain reports the latest read time of the pages its rows are on: the
+    // row's chain runs onto page 8, the first record's chain is on page 1 alone.
+    expect(r.readTime.chains.find((c) => c.chainKey === row.recordId)).toEqual({ chainKey: row.recordId, exportDate: '2026-12-04T17:26:00Z', source: 'pages' });
+    expect(r.readTime.chains.find((c) => c.chainKey === FIRST)).toEqual({ chainKey: FIRST, exportDate: '2026-12-04T06:12:00Z', source: 'pages' });
+  });
+
+  it('fails the same row when its own page was read past the grace, whatever later pages say', () => {
+    const { pages, row } = earlyPending();
+    const r = verifyBulkExport(dated(pages, (i) => (i === 7 ? '2026-12-04T06:12:00Z' : '2026-12-04T17:26:00Z')), pinned);
+    expect(r.verdict).toBe('failed');
+    expect(r.brokenAt).toMatchObject({ chainKey: row.recordId, position: row.position, code: 'BATCH_UNATTESTED' });
+    expect(r.readTime.undated).toEqual([]);
+  });
+
+  it('reads a page at its own read time over the exportDate option, and says so', () => {
+    const pages = dated(walk(), () => '2026-12-04T17:26:00Z');
+    for (const id of NEWEST) delete rowAt(pages, id, 1).row.batch;
+    const r = verifyBulkExport(pages, { ...pinned, exportDate: '2026-12-04T18:00:00Z' });
+    expect(r.valid).toBe(true);
+    expect(r.readTime).toMatchObject({ exportDate: '2026-12-04T17:26:00Z', source: 'pages' });
+    expect(r.walk.notes).toContain('exportDate 2026-12-04T18:00:00Z was given, and every page states its own read time (exportMetadata.exportDate): each page was read at its own.');
+  });
+
+  it('dates only the pages that state no read time with the exportDate option, and reports each chain\'s source', () => {
+    const pages = dated(walk(), (i) => (i === 0 ? '2026-12-04T05:54:00Z' : undefined));
+    for (const id of NEWEST) delete rowAt(pages, id, 1).row.batch;
+    const r = verifyBulkExport(pages, { ...pinned, exportDate: '2026-12-04T17:26:00Z' });
+    expect(r.valid).toBe(true);
+    expect(r.readTime).toMatchObject({ exportDate: '2026-12-04T17:26:00Z', source: 'mixed' });
+    expect(r.readTime.chains.find((c) => c.chainKey === FIRST)).toEqual({ chainKey: FIRST, exportDate: '2026-12-04T05:54:00Z', source: 'pages' });
+    expect(r.readTime.chains.find((c) => c.chainKey === SPLIT)).toEqual({ chainKey: SPLIT, exportDate: '2026-12-04T17:26:00Z', source: 'mixed' });
+    expect(r.readTime.chains.find((c) => c.chainKey === NEWEST[0])).toEqual({ chainKey: NEWEST[0], exportDate: '2026-12-04T17:26:00Z', source: 'option' });
+  });
+
+  it('reads a page whose exportDate is not an instant as stating none, and notes it', () => {
+    const pages = dated(walk(), (i) => (i === 7 ? 'yesterday' : '2026-12-04T17:26:00Z'));
+    for (const id of NEWEST) delete rowAt(pages, id, 1).row.batch;
+    const r = verifyBulkExport(pages, pinned);
+    expect(r.brokenAt?.code).toBe('BATCH_UNATTESTED');
+    expect(r.readTime.undated).toEqual(NEWEST.map((chainKey) => ({ chainKey, position: 1 })));
+    expect(r.walk.notes).toContain('Page 8\'s exportMetadata.exportDate "yesterday" is not an RFC 3339 instant, so the page was read as stating no read time.');
+  });
+
+  it('reads exportDate and hasMore from an NDJSON page\'s metadata line', () => {
+    const [first, last] = livePages('bulk-ndjson');
+    const edit = (text: string, fields: Record<string, unknown>): string => {
+      const [meta, ...rest] = text.split('\n');
+      return [JSON.stringify({ ...JSON.parse(meta!), ...fields }), ...rest].join('\n');
+    };
+    const ok = verifyBulkExport([edit(first!, { exportDate: '2026-12-04T17:00:00Z', hasMore: true }), edit(last!, { exportDate: '2026-12-04T17:26:00Z', hasMore: false })], pinned);
+    expect(ok.walk.complete).toBe(true);
+    expect(ok.readTime).toMatchObject({ exportDate: '2026-12-04T17:26:00Z', source: 'pages' });
+    const short = verifyBulkExport([edit(first!, {}), edit(last!, { hasMore: true })], pinned);
+    expect(short.walk.complete).toBe(false);
+    expect(short.walk.incomplete.some((s) => s.startsWith('Page 2 states hasMore true with nextCursor null'))).toBe(true);
   });
 });
 

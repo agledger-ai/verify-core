@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AnchorDocumentInput } from '../anchors.js';
+import { verifyAuditExport, type RecordAuditExportInput } from '../audit-export.js';
 import { verifyBulkExport } from '../bulk-export.js';
 import type { BulkExportPage, ExportPageRow } from '../export-pages.js';
 import { verifySchemaChainExport } from '../schema-chain-export.js';
@@ -169,6 +172,31 @@ describe('verifyBulkExport: anchor documents', () => {
     expect(r.anchors).toMatchObject({ applicability: 'skipped_no_input', verdicts: [] });
   });
 
+  it('judges through the page\'s own read time when no exportDate is given, less one second', () => {
+    const read = page(recordRows());
+    // A fraction of a second past READ_AT: the whole second, less one, is judged.
+    read.exportMetadata.exportDate = new Date((JUDGED_THROUGH + 1) * 1000 + 999).toISOString();
+    const cut = doc(spec({ position: 5, tip: 'ab'.repeat(32) }));
+    const r = verifyBulkExport([read], { anchorDocuments: [cut] });
+    expect(r.anchors).toMatchObject({ judgedThroughIat: JUDGED_THROUGH, judgedThroughSource: 'pages' });
+    expect(r.brokenAt).toMatchObject({ chainKey: RECORD, code: 'ANCHOR_CHAIN_CUT', position: 5 });
+    // An anchor signed in the second the page was read is listed and not judged.
+    const late = verifyBulkExport([read], { anchorDocuments: [doc(spec({ position: 5, tip: 'ab'.repeat(32), iat: JUDGED_THROUGH + 1 }))] });
+    expect(late.valid).toBe(true);
+    expect(late.anchors.verdicts[0]).toMatchObject({ kind: 'not_comparable', reason: 'signed_after_read' });
+  });
+
+  it('reports a fork before a cut, in whatever order the documents are given', () => {
+    // The cut at position 5 is given first; the two documents of position 2 fork.
+    const documents = [doc(spec({ position: 5, tip: 'ab'.repeat(32) }), 'cut.json'), doc(spec(), 'a.json'), doc(spec({ tip: 'cd'.repeat(32) }), 'b.json')];
+    const r = verifyBulkExport([page(recordRows())], { anchorDocuments: documents, exportDate: READ_AT });
+    expect(r.brokenAt).toMatchObject({ chainKey: RECORD, code: 'ANCHOR_FORK', position: 2 });
+    expect(r.chains[0]!.result.brokenAt).toMatchObject({ code: 'ANCHOR_FORK', position: 2 });
+    expect(r.anchors.verdicts.find((v) => v.source === 'cut.json')).toMatchObject({ kind: 'disagree', code: 'ANCHOR_CHAIN_CUT' });
+    const reversed = verifyBulkExport([page(recordRows())], { anchorDocuments: [...documents].reverse(), exportDate: READ_AT });
+    expect(reversed.brokenAt).toMatchObject({ code: 'ANCHOR_FORK', position: 2 });
+  });
+
   it('refuses a malformed anchorDocuments option and still refuses complianceRecords', () => {
     expect(() => verifyBulkExport([page(recordRows())], { anchorDocuments: {} as never })).toThrow(/anchorDocuments must be an array/);
     expect(() => verifyBulkExport([page(recordRows())], { complianceRecords: [] } as never)).toThrow(TypeError);
@@ -253,5 +281,36 @@ describe('verifySchemaChainExport: anchor documents', () => {
     expect(r.chains[0]!.extent).toBe('slice');
     expect(r.anchors).toMatchObject({ judgedThroughIat: JUDGED_THROUGH, judgedThroughSource: 'exportDate' });
     expect(r.anchors.acknowledgements.source).toBe('none');
+  });
+});
+
+describe('anchor failure order (SPEC.md): an acknowledgement that does not verify, then a fork, then a cut or a rewrite', () => {
+  const CORPUS = join(import.meta.dirname, '..', '..', 'testdata', 'conformance');
+  const load = (rel: string): unknown => JSON.parse(readFileSync(join(CORPUS, rel), 'utf8'));
+  const PIN = 'sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8';
+  const anchorDocs = (dirs: string[], chain: string): AnchorDocumentInput[] => dirs.map((d) => ({
+    source: `${d}/4.json`,
+    document: load(`${d}/vault-anchors/default/${chain}/4.json`),
+    objectKey: `vault-anchors/default/${chain}/4.json`,
+  }));
+
+  it('reports an acknowledgement that does not verify before the cut it claimed to cover', () => {
+    const r = verifyAuditExport(load('anchor/cut-acknowledgement-signature-invalid/export.json') as RecordAuditExportInput, {
+      trustAnchors: [PIN],
+      anchorDocuments: anchorDocs(['anchor/cut-acknowledgement-signature-invalid/bucket'], '01a24280-1588-71f8-bd78-a3f24fc6be28'),
+    });
+    expect(r.brokenAt).toMatchObject({ code: 'REWIND_ACKNOWLEDGEMENT_INVALID', position: 0 });
+    expect(r.anchors.verdicts[0]).toMatchObject({ kind: 'disagree', code: 'ANCHOR_CHAIN_CUT', position: 4 });
+  });
+
+  it('reads the fork vector\'s first document alone as a rewrite, and both as a fork', () => {
+    const chain = '01a24280-104a-7a63-b42d-942a2ef95362';
+    const exp = (): RecordAuditExportInput => load('anchor/fork/export.json') as RecordAuditExportInput;
+    const one = verifyAuditExport(exp(), { trustAnchors: [PIN], anchorDocuments: anchorDocs(['anchor/fork/bucket-a'], chain) });
+    expect(one.brokenAt).toMatchObject({ code: 'ANCHOR_CHAIN_REWRITTEN', position: 4 });
+    for (const order of [['anchor/fork/bucket-a', 'anchor/fork/bucket-b'], ['anchor/fork/bucket-b', 'anchor/fork/bucket-a']]) {
+      const both = verifyAuditExport(exp(), { trustAnchors: [PIN], anchorDocuments: anchorDocs(order, chain) });
+      expect(both.brokenAt).toMatchObject({ code: 'ANCHOR_FORK', position: 4 });
+    }
   });
 });

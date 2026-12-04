@@ -257,6 +257,7 @@ export type {
   ExportPageMetadata,
   ExportPageRow,
   ExportReadTime,
+  ReadTimeSource,
   ExportWalkFinding,
   ExportWalkInput,
   ExportWalkReport,

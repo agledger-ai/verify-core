@@ -455,7 +455,10 @@ function coveringAcknowledgement(
  * Every document gets one verdict: `agree`, `disagree` (with its code),
  * `accounted` (a disagreement an acknowledgement that verifies covers) or
  * `not_comparable` (with the reason). `findings` carries each unaccounted
- * disagreement, at most one per position and code, and a
+ * disagreement, at most one per position and code, every ANCHOR_FORK before
+ * any ANCHOR_CHAIN_CUT or ANCHOR_CHAIN_REWRITTEN (the failure order the
+ * conformance corpus states: an acknowledgement that does not verify, which
+ * the caller reports first, then a fork, then a cut or a rewrite), and a
  * CHAIN_UNSUPPORTED_ALGORITHM for each anchor this host refused to compute
  * and each disagreement only an acknowledgement this host refused would
  * account for. A refused anchor is never evidence either way: in a run that
@@ -646,6 +649,12 @@ export function compareCheckpointAnchors(
     || out.verdicts.some((v) => v.kind === 'not_comparable' && v.reason === 'unsupported_algorithm')) {
     out.applicability = 'applied';
   }
+  // A fork is the first failure wherever it sits: whichever tip the chain
+  // holds, one of two signed documents disagrees with it, so a cut or a
+  // rewrite read from either document alone follows from the fork. The sort
+  // is stable, so each class keeps the order the documents were given in.
+  const rank = (f: AnchorFinding): number => (f.code === 'ANCHOR_FORK' ? 0 : 1);
+  out.findings.sort((a, b) => rank(a) - rank(b));
   return out;
 }
 

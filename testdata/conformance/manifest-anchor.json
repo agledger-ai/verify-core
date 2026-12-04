@@ -1,0 +1,175 @@
+{
+  "description": "ANCHOR-kind conformance vectors: each is a record export (GET /v1/records/{id}/audit-export) beside the checkpoint anchor documents the AGLedger Server wrote to its anchor bucket for that chain. SPEC.md gives the comparison.",
+  "formatVersion": "2.0",
+  "canonicalization": "RFC8949-CDE",
+  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "provenance": {
+    "producedBy": "AGLedger Server conformance generator",
+    "serverVersion": "4.0.0",
+    "formatVersion": "2.0"
+  },
+  "vectors": [
+    {
+      "file": "anchor/agree",
+      "kind": "anchor",
+      "export": "anchor/agree/export.json",
+      "anchorDocuments": [
+        {
+          "file": "anchor/agree/bucket/vault-anchors/default/01a24280-0661-7880-9471-de73adf0ce0b/4.json",
+          "objectKey": "vault-anchors/default/01a24280-0661-7880-9471-de73adf0ce0b/4.json"
+        }
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "note": "A record export and the one anchor document the Server wrote for its chain, at the chain's tip. The document's envelope is the checkpoint the export embeds at `exportMetadata.checkpointEvidence.checkpoint`, it was signed before `anchorsJudgedThroughIat`, and the entry at its position carries the tip hash it signs.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "anchor/cut",
+      "kind": "anchor",
+      "export": "anchor/cut/export.json",
+      "anchorDocuments": [
+        {
+          "file": "anchor/cut/bucket/vault-anchors/default/01a24280-0b63-7c25-bdfd-3a75edc6dbc0/4.json",
+          "objectKey": "vault-anchors/default/01a24280-0b63-7c25-bdfd-3a75edc6dbc0/4.json"
+        }
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "fail",
+      "failureCode": "ANCHOR_CHAIN_CUT",
+      "brokenAt": 4,
+      "note": "A chain whose last entry and whose checkpoint were deleted from the database after the checkpoint was anchored. The export agrees with itself: its 3 entries link and verify, and it embeds no checkpoint. The anchor document signs position 4, above `lastEntryPosition`, and was signed before `anchorsJudgedThroughIat`, and `acknowledgedRewinds` is empty: the chain was cut.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "anchor/rewritten",
+      "kind": "anchor",
+      "export": "anchor/rewritten/export.json",
+      "anchorDocuments": [
+        {
+          "file": "anchor/rewritten/bucket/vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json",
+          "objectKey": "vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json"
+        }
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "fail",
+      "failureCode": "ANCHOR_CHAIN_REWRITTEN",
+      "brokenAt": 4,
+      "note": "A chain whose entry at position 4 was deleted, with its checkpoint, after the checkpoint was anchored, and another entry written in its place. The export links and verifies. The anchor document signs position 4 with the tip hash of the entry that was there first, which is not the `payloadHash` of the entry the export holds at that position.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "anchor/fork",
+      "kind": "anchor",
+      "export": "anchor/fork/export.json",
+      "anchorDocuments": [
+        {
+          "file": "anchor/fork/bucket-a/vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json",
+          "objectKey": "vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json"
+        },
+        {
+          "file": "anchor/fork/bucket-b/vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json",
+          "objectKey": "vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json"
+        }
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "fail",
+      "failureCode": "ANCHOR_FORK",
+      "brokenAt": 4,
+      "note": "The export of anchor/rewritten beside two anchor documents under one object key, as two copies of the bucket hold them: `bucket-a` the document signed over the first entry at position 4, `bucket-b` the document the Server signed over the entry written in its place. Both envelopes verify under the pinned key and sign different tips for one position of one chain, which is a fork whichever of them the export agrees with.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "anchor/cut-acknowledged",
+      "kind": "anchor",
+      "export": "anchor/cut-acknowledged/export.json",
+      "anchorDocuments": [
+        {
+          "file": "anchor/cut-acknowledged/bucket/vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json",
+          "objectKey": "vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json"
+        }
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "note": "A chain cut as in anchor/cut, on a Server whose operator then acknowledged the restore. `exportMetadata.checkpointEvidence.acknowledgedRewinds` carries the signed RESTORE_EPOCH entry of the platform-ops chain; its signed `predicate.payload.coveredFindings` lists this chain with lo 3 and hi 4, it was signed after the anchor, and lo is at or below `lastEntryPosition`. The anchor at position 4 is lost history the operator declared, not a cut.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "anchor/cut-acknowledgement-removed",
+      "kind": "anchor",
+      "export": "anchor/cut-acknowledgement-removed/export.json",
+      "anchorDocuments": [
+        {
+          "file": "anchor/cut-acknowledgement-removed/bucket/vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json",
+          "objectKey": "vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json"
+        }
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "fail",
+      "failureCode": "ANCHOR_CHAIN_CUT",
+      "brokenAt": 4,
+      "note": "The export of anchor/cut-acknowledged with `acknowledgedRewinds` emptied. Nothing accounts for the anchor above the last entry any more, so the chain reads as cut.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "anchor/cut-acknowledgement-signature-invalid",
+      "kind": "anchor",
+      "export": "anchor/cut-acknowledgement-signature-invalid/export.json",
+      "anchorDocuments": [
+        {
+          "file": "anchor/cut-acknowledgement-signature-invalid/bucket/vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json",
+          "objectKey": "vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json"
+        }
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "fail",
+      "failureCode": "REWIND_ACKNOWLEDGEMENT_INVALID",
+      "note": "The export of anchor/cut-acknowledged with one signature byte of the acknowledgement's envelope changed. An acknowledgement that does not verify accounts for nothing, and is reported for what it is before the anchor it claimed to cover.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    }
+  ]
+}

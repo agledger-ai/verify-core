@@ -241,6 +241,16 @@ export interface NormalizedEntry {
    * rather than reading as an entry with nothing to check.
    */
   bindingRequired?: { detail: string; federationWire: boolean };
+  /**
+   * The read time this entry is judged against when it carries the batch
+   * marker and no inclusion proof, as `batchPendingSince` is for the whole
+   * walk: set on an entry of a page walk, from the read time of the page it
+   * was served on. Present (a string or null), it takes the place of
+   * `batchPendingSince` for this entry; null reads as nothing dating it.
+   * Throws `TypeError` from `verifyChain` when it is a string that does not
+   * parse.
+   */
+  batchPendingSince?: string | null;
   /** Inputs for the OIDC-actor cross-check (dump path). */
   oidcActor?: {
     iss: string | null;
@@ -745,6 +755,12 @@ export function verifyChain(
   const pendingSince = options.batchPendingSince ?? null;
   if (pendingSince !== null && Number.isNaN(instantMs(pendingSince))) {
     throw new TypeError(`batchPendingSince must be an RFC 3339 instant or null (got ${JSON.stringify(pendingSince)}).`);
+  }
+  for (const entry of entries) {
+    const own = entry.batchPendingSince;
+    if (own !== undefined && own !== null && (typeof own !== 'string' || Number.isNaN(instantMs(own)))) {
+      throw new TypeError(`An entry's batchPendingSince must be an RFC 3339 instant or null (got ${JSON.stringify(own)}).`);
+    }
   }
   const batchContext: BatchContext = { heads: options.batchHeads ?? new Map(), pendingSince };
 
@@ -1558,12 +1574,13 @@ function judgeBatchedEntry(
   }
   const proof = entry.batch;
   if (proof === undefined || proof === null) {
-    if (context.pendingSince !== null && isInstant(entry.createdAt) && rfc3339Ms(entry.createdAt) >= instantMs(context.pendingSince)) {
+    const pendingSince = entry.batchPendingSince !== undefined ? entry.batchPendingSince : context.pendingSince;
+    if (pendingSince !== null && isInstant(entry.createdAt) && rfc3339Ms(entry.createdAt) >= instantMs(pendingSince)) {
       return { state: 'pending' };
     }
-    return failed('BATCH_UNATTESTED', context.pendingSince === null
+    return failed('BATCH_UNATTESTED', pendingSince === null
       ? 'Entry carries the batch marker and no inclusion proof, and nothing dates when this artifact was cut, so it cannot be read as still waiting for its batch head.'
-      : `Entry carries the batch marker and no inclusion proof, and was written ${entry.createdAt ?? '(no createdAt)'}, before ${context.pendingSince}: longer before the artifact was cut than an entry waits for its batch head.`);
+      : `Entry carries the batch marker and no inclusion proof, and was written ${entry.createdAt ?? '(no createdAt)'}, before ${pendingSince}: longer before the artifact was cut than an entry waits for its batch head.`);
   }
   if (typeof proof !== 'object' || typeof proof.batchId !== 'string') {
     return failed('BATCH_LEAF_MISMATCH', 'The entry\'s batch proof is not { batchId, leafIndex, treeSize, auditPath }.');

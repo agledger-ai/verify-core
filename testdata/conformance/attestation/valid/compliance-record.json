@@ -1,0 +1,22 @@
+{
+  "id": "01a24280-0567-7d97-b908-3420362afa55",
+  "recordId": "01a24280-0533-7a98-9934-3d91708d822b",
+  "orgId": "f62d7bb8-6ee3-43c9-8002-9ba4b0742e87",
+  "recordType": "input_data_quality",
+  "attestation": {
+    "review_date": "2026-09-01",
+    "data_sources": [
+      "crm",
+      "ledger"
+    ],
+    "data_reviewed": true
+  },
+  "attestedBy": "dpo@corpus.example",
+  "attestedAt": "2026-12-04T19:20:15.975Z",
+  "createdAt": "2026-12-04T19:20:15.974Z",
+  "recordRead": {
+    "leafIndex": 0,
+    "leafHash": "e47f0166b9532ff5e326c2679780cf08367ddf9d8064f8e3f8ede56d9a37cbc8",
+    "signedCheckpointRef": null
+  }
+}

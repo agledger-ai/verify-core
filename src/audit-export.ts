@@ -630,9 +630,28 @@ export interface ChainReading {
     view: ListedCheckpointView;
     report: (heldTo: ChainHeldTo) => void;
   };
+  /**
+   * The read time of the page each entry was served on, by index into
+   * `entries` (RFC 3339, or null where nothing dates that page). A batched
+   * entry with no inclusion proof is judged against its own page's read
+   * time, in place of `exportMetadata.exportDate`.
+   */
+  entryReadTimes?: ReadonlyArray<string | null>;
 }
 
 const READINGS = new WeakMap<object, ChainReading>();
+
+/**
+ * The instant from which a batched entry with no proof, read at `readAt`, is
+ * still waiting for its head: `readAt` less `BATCH_PENDING_GRACE_SECONDS`.
+ * Null when `readAt` is not an RFC 3339 instant, or when the grace would carry
+ * it before year 0000.
+ */
+function batchPendingSinceOf(readAt: unknown): string | null {
+  const cutAt = typeof readAt === 'string' ? rfc3339Ms(readAt) : NaN;
+  const graceStart = cutAt - BATCH_PENDING_GRACE_SECONDS * 1000;
+  return Number.isNaN(cutAt) || graceStart < YEAR_ZERO_MS ? null : new Date(graceStart).toISOString();
+}
 
 /** `verifyAuditExport` on a document built for one chain of a cross-record export. Internal to this package. */
 export function verifyExportChain(exportData: RecordAuditExportInput, options: VerifyExportOptions, reading: ChainReading): VerifyExportResult {
@@ -737,7 +756,8 @@ export function verifyAuditExport(
   // run on it, which is a failure and not a skip.
   const carriesBinding = (raw: unknown): boolean => isRecord(raw) && (raw.payload !== undefined || raw.entryType !== undefined);
   const bindingExpected = options.federationKeys !== undefined || entries.some(carriesBinding);
-  const normalized: NormalizedEntry[] = entries.map((raw) => {
+  const entryReadTimes = READINGS.get(exportData)?.entryReadTimes;
+  const normalized: NormalizedEntry[] = entries.map((raw, index) => {
     // An entry or integrity block that is not an object carries none of the
     // fields the walk reads, and fails CHAIN_MALFORMED_ENTRY there.
     const e: Partial<AuditExportEntryInput> = isRecord(raw) ? raw : {};
@@ -752,6 +772,7 @@ export function verifyAuditExport(
       createdAt: e.createdAt,
     };
     if (integrity.batch !== undefined && integrity.batch !== null) base.batch = integrity.batch;
+    if (entryReadTimes !== undefined) base.batchPendingSince = batchPendingSinceOf(entryReadTimes[index] ?? null);
     // Binding-integrity: when the export carries the denormalized row `payload`
     // (Server 0.26 and later), cross-check it against the predicate decoded from the
     // signed bytes, the export's own verificationGuide step 4. The threat is
@@ -812,10 +833,7 @@ export function verifyAuditExport(
   // entries of a chain, which then read `pending` and count as unsigned.
   const rawHeads: unknown = meta.batchHeads;
   const batchHeads = buildBatchHeadRegistry(Array.isArray(rawHeads) ? rawHeads.filter(isRecord) as unknown as BatchHeadInput[] : [], keys);
-  const cutAt = typeof meta.exportDate === 'string' ? rfc3339Ms(meta.exportDate) : NaN;
-  // A date the grace would carry before year 0000 dates nothing.
-  const graceStart = cutAt - BATCH_PENDING_GRACE_SECONDS * 1000;
-  const batchPendingSince = Number.isNaN(cutAt) || graceStart < YEAR_ZERO_MS ? null : new Date(graceStart).toISOString();
+  const batchPendingSince = batchPendingSinceOf(meta.exportDate);
 
   // History seals: what an ML-DSA key signed over everything the classical
   // keys before it wrote. Judged against the walk; with no walk, or a walk

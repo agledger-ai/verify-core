@@ -21,6 +21,12 @@ import { load } from './export-fixtures.js';
  * - `schema-ndjson`: the same chain with format=ndjson in one page;
  * - `schema-serverwide`: the Server-wide schema chain, which holds no entry.
  *
+ * These pages were served before the Server stated a page's read time, so
+ * they carry no `exportMetadata.exportDate` (nor `hasMore` on NDJSON): they
+ * exercise the path for pages that state none, dated by the `exportDate`
+ * option or, on the schema chain, by `evidenceReadAt`. The conformance corpus
+ * (`testdata/conformance/bulk`, `schema-chain`) holds walks that carry it.
+ *
  * The tests edit copies of these pages, never the files.
  */
 const LIVE = join(import.meta.dirname, 'fixtures', 'live-4.0.0');

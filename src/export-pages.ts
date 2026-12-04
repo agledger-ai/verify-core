@@ -60,6 +60,13 @@ export interface ExportPageRow {
 
 /** The `exportMetadata` of a bulk or schema-chain page (on NDJSON, the metadata line's own fields). */
 export interface ExportPageMetadata {
+  /**
+   * The instant the Server read this page (RFC 3339), taken after its
+   * entries and their batch proofs: a batched row served on the page without
+   * a proof was waiting for its head at that instant. Pages from a Server
+   * before 4.0.0 carry none.
+   */
+  exportDate?: string;
   exportFormatVersion?: string;
   canonicalization?: string;
   signingPublicKey?: string | null;
@@ -73,7 +80,7 @@ export interface ExportPageMetadata {
   historySeals?: RecordAuditExportInput['exportMetadata']['historySeals'];
 }
 
-/** One page of `GET /v1/audit-vault/export`, as JSON. An NDJSON page is read into this shape (it carries no `hasMore`). */
+/** One page of `GET /v1/audit-vault/export`, as JSON. An NDJSON page is read into this shape; its metadata line carries `hasMore` on a 4.0.0 Server. */
 export interface BulkExportPage {
   data: ExportPageRow[];
   exportMetadata: ExportPageMetadata;
@@ -152,16 +159,76 @@ export interface ExportWalkReport {
   notes: string[];
 }
 
-/** How batched entries with no inclusion proof were dated. */
+/**
+ * Where a page's read time came from. `pages`: the page's own
+ * `exportMetadata.exportDate`. `option`: the caller's `exportDate`, for a page
+ * that states none. `checkpoint_evidence`: on a schema-chain page that states
+ * neither, the latest `chainMetadata.checkpointEvidence.evidenceReadAt` the
+ * pages state.
+ */
+export type ReadTimeSource = 'pages' | 'option' | 'checkpoint_evidence';
+
+/**
+ * How batched entries with no inclusion proof were dated. Each row is judged
+ * against the read time of the page it was served on: the page's own
+ * `exportMetadata.exportDate`; for a page that states none (a Server before
+ * 4.0.0), the caller's `exportDate`; on a schema-chain page that states
+ * neither, the latest `evidenceReadAt` the pages state.
+ */
 export interface ExportReadTime {
-  /** The instant the walk's read was taken as, or null when none was given or carried. */
+  /** The latest read time of any page, which anchors are judged through; null when no page was dated. */
   exportDate: string | null;
-  /** `option`: the caller's `exportDate`. `pages`: the latest read time the pages state. */
-  source: 'option' | 'pages' | null;
-  /** Batched entries with no proof that failed BATCH_UNATTESTED because nothing dated the read. */
+  /** Where the pages' read times came from: one source, `mixed` when pages were dated from different ones, null when none was. */
+  source: ReadTimeSource | 'mixed' | null;
+  /** The same, for each chain, over the pages its rows were served on. */
+  chains: Array<{ chainKey: string; exportDate: string | null; source: ReadTimeSource | 'mixed' | null }>;
+  /** Batched entries with no proof that failed BATCH_UNATTESTED because nothing dated the page they were on. */
   undated: Array<{ chainKey: string; position: number }>;
   /** What resolves `undated`, when it is not empty. */
   detail: string | null;
+}
+
+/** One page's read time and where it came from; both null when nothing dates the page. */
+export interface PageReadTime {
+  exportDate: string | null;
+  source: ReadTimeSource | null;
+}
+
+/**
+ * Each page's read time: its own `exportMetadata.exportDate`, else
+ * `option`, else `fallback` (with `fallbackSource`). A page whose
+ * `exportDate` is present and not an RFC 3339 instant states none, and
+ * `notes` says so.
+ */
+export function pageReadTimes(
+  pages: ReadonlyArray<{ exportMetadata: ExportPageMetadata }>,
+  option: string | undefined,
+  notes: string[],
+  fallback: { exportDate: string; source: ReadTimeSource } | null = null,
+): PageReadTime[] {
+  return pages.map((page, i) => {
+    const own: unknown = page.exportMetadata.exportDate;
+    if (typeof own === 'string' && !Number.isNaN(rfc3339Ms(own))) return { exportDate: own, source: 'pages' };
+    if (own !== undefined && own !== null) notes.push(`Page ${i + 1}'s exportMetadata.exportDate ${JSON.stringify(own)} is not an RFC 3339 instant, so the page was read as stating no read time.`);
+    if (option !== undefined) return { exportDate: option, source: 'option' };
+    return fallback !== null ? { exportDate: fallback.exportDate, source: fallback.source } : { exportDate: null, source: null };
+  });
+}
+
+/** The latest of some page read times, and where the read times came from. */
+export function latestReadTime(times: ReadonlyArray<PageReadTime>): { exportDate: string | null; source: ReadTimeSource | 'mixed' | null; latestSource: ReadTimeSource | null } {
+  let latest: { exportDate: string; source: ReadTimeSource } | null = null;
+  const sources = new Set<ReadTimeSource>();
+  for (const t of times) {
+    if (t.exportDate === null || t.source === null) continue;
+    sources.add(t.source);
+    if (latest === null || rfc3339Ms(t.exportDate) > rfc3339Ms(latest.exportDate)) latest = { exportDate: t.exportDate, source: t.source };
+  }
+  return {
+    exportDate: latest?.exportDate ?? null,
+    source: sources.size === 0 ? null : sources.size === 1 ? [...sources][0] ?? null : 'mixed',
+    latestSource: latest?.source ?? null,
+  };
 }
 
 /** One chain the walk holds, and its verdict. */
@@ -497,7 +564,7 @@ export function worseVerdict(a: Verdict, b: Verdict): Verdict {
 
 const UNSUPPORTED = 'CHAIN_UNSUPPORTED_ALGORITHM';
 
-/** BATCH_UNATTESTED's detail when nothing dated the artifact's read (verify-core's own wording, in chain.ts). */
+/** BATCH_UNATTESTED's detail when nothing dated the read of an entry's page (verify-core's own wording, in chain.ts). */
 const UNDATED = 'nothing dates when this artifact was cut';
 
 /**
@@ -509,7 +576,7 @@ export function walkResult(input: {
   chains: ExportChainResult[];
   findings: ExportWalkFinding[];
   walk: ExportWalkReport;
-  readTime: { exportDate: string | null; source: 'option' | 'pages' | null };
+  readTime: Omit<ExportReadTime, 'undated' | 'detail'>;
   anchors: WalkAnchorsReport;
   unsignedFields: string[];
 }): ExportWalkResultBase {
@@ -571,7 +638,7 @@ export function walkResult(input: {
       undated,
       detail: undated.length === 0
         ? null
-        : `${undated.length} batched ${undated.length === 1 ? 'entry carries' : 'entries carry'} no inclusion proof, and nothing gave the time the pages were read, so each fails BATCH_UNATTESTED, as on an export that states no read time. Give the time the last page was read as exportDate: an entry written within ${BATCH_PENDING_GRACE_SECONDS} seconds before it is read as waiting for its batch head, and one written earlier still fails.`,
+        : `${undated.length} batched ${undated.length === 1 ? 'entry carries' : 'entries carry'} no inclusion proof on a page that states no read time (exportMetadata.exportDate, which a Server from 4.0.0 writes on every page), and none was given, so each fails BATCH_UNATTESTED, as on an export that states no read time. Give the time the last page was read as exportDate: an entry written within ${BATCH_PENDING_GRACE_SECONDS} seconds before it is read as waiting for its batch head, and one written earlier still fails.`,
     },
     anchors: input.anchors,
     unsignedProjectionFields: input.unsignedFields,

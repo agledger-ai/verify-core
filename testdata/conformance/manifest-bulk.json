@@ -1,0 +1,519 @@
+{
+  "description": "BULK-kind conformance vectors: each is a walk of GET /v1/audit-vault/export, one file per page as the AGLedger Server served it (JSON or NDJSON), then tamper-transformed where it is a fail vector. SPEC.md says how a walk is read.",
+  "formatVersion": "2.0",
+  "canonicalization": "RFC8949-CDE",
+  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "provenance": {
+    "producedBy": "AGLedger Server conformance generator",
+    "serverVersion": "4.0.0",
+    "formatVersion": "2.0"
+  },
+  "vectors": [
+    {
+      "file": "bulk/valid",
+      "kind": "bulk",
+      "pages": [
+        "bulk/valid/page-01.json",
+        "bulk/valid/page-02.json",
+        "bulk/valid/page-03.json",
+        "bulk/valid/page-04.json",
+        "bulk/valid/page-05.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "An org admin's walk of three record chains at four entries a page, with no filter. The chains were written in turn, so each page holds rows of several chains and a page ends inside a chain the next page continues. Every chain starts at position 1 and the last page hands back no cursor, so the walk holds each chain from its first entry to the last one written before the walk. Pinned to the ML-DSA-87 vault key.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/valid-ndjson",
+      "kind": "bulk",
+      "pages": [
+        "bulk/valid-ndjson/page-01.ndjson",
+        "bulk/valid-ndjson/page-02.ndjson",
+        "bulk/valid-ndjson/page-03.ndjson",
+        "bulk/valid-ndjson/page-04.ndjson",
+        "bulk/valid-ndjson/page-05.ndjson"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The walk of bulk/valid served as NDJSON: each page is one `kind: \"metadata\"` line, carrying what the JSON page carries beside `data` (the fields of `exportMetadata` at its top level, with `chainMetadata`, `verificationGuide`, `hasMore`, `nextCursor`, `heldBack`, `holdbackSeconds`, `retryAfterSeconds` and `bulkExport`), followed by one `kind: \"entry\"` line per row.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/window-from",
+      "kind": "bulk",
+      "pages": [
+        "bulk/window-from/page-01.json",
+        "bulk/window-from/page-02.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 5,
+          "lastPosition": 6,
+          "entries": 2
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 5,
+          "lastPosition": 6,
+          "entries": 2
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 5,
+          "lastPosition": 6,
+          "entries": 2
+        }
+      ],
+      "expect": "pass",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The same three chains walked with a `from` bound that falls after each chain's first entries. Every chain starts above position 1: the first row held of each has a `previousHash` naming an entry the walk does not hold, which is the window and not a gap. Every row held verifies and the rows of each chain are consecutive. The walk does not prove the entries below the window, so the vector asserts no verdict.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/window-to",
+      "kind": "bulk",
+      "pages": [
+        "bulk/window-to/page-01.json",
+        "bulk/window-to/page-02.json",
+        "bulk/window-to/page-03.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 4,
+          "entries": 4
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 4,
+          "entries": 4
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 4,
+          "entries": 4
+        }
+      ],
+      "expect": "pass",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The same three chains walked with a `to` bound that falls before each chain's last entries. Every chain starts at position 1 and stops below its tip. Nothing in the pages says entries follow: a reader that knows the walk had a `to` bound reads each chain as held to the last position served, not to its tip.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/entry-signature-invalid",
+      "kind": "bulk",
+      "pages": [
+        "bulk/entry-signature-invalid/page-01.json",
+        "bulk/entry-signature-invalid/page-02.json",
+        "bulk/entry-signature-invalid/page-03.json",
+        "bulk/entry-signature-invalid/page-04.json",
+        "bulk/entry-signature-invalid/page-05.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        }
+      ],
+      "expect": "fail",
+      "failureCode": "CHAIN_SIGNATURE_INVALID",
+      "brokenAt": 2,
+      "brokenChain": "01a24280-0138-7a0d-b044-99b3b68872a5",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The walk of bulk/valid with one signature byte of the second entry of one chain changed, its `payloadHash` set to the hash of the changed bytes and the next row's `previousHash` set to match. The envelope decodes and the hashes agree, so the signature is what fails, on that chain at that position. `chainMetadata.hashChainValid` still reads true on every page: it is the Server's answer about the page it served.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/entry-hash-mismatch",
+      "kind": "bulk",
+      "pages": [
+        "bulk/entry-hash-mismatch/page-01.json",
+        "bulk/entry-hash-mismatch/page-02.json",
+        "bulk/entry-hash-mismatch/page-03.json",
+        "bulk/entry-hash-mismatch/page-04.json",
+        "bulk/entry-hash-mismatch/page-05.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        }
+      ],
+      "expect": "fail",
+      "failureCode": "CHAIN_HASH_MISMATCH",
+      "brokenAt": 2,
+      "brokenChain": "01a24280-0138-7a0d-b044-99b3b68872a5",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The walk of bulk/valid with the `payloadHash` of the second entry of one chain replaced, and the next row's `previousHash` set to the same value so the link holds. The stored hash is no longer the SHA-256 of the row's `coseSign1`.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/position-gap",
+      "kind": "bulk",
+      "pages": [
+        "bulk/position-gap/page-01.json",
+        "bulk/position-gap/page-02.json",
+        "bulk/position-gap/page-03.json",
+        "bulk/position-gap/page-04.json",
+        "bulk/position-gap/page-05.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 5
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        }
+      ],
+      "expect": "fail",
+      "failureCode": "CHAIN_POSITION_GAP",
+      "brokenAt": 3,
+      "brokenChain": "01a24280-0138-7a0d-b044-99b3b68872a5",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The walk of bulk/valid with the second entry of one chain removed from its page. The chain is held from position 1 and its rows skip from 1 to 3: a hole inside a chain is never the window, since a `from` or `to` bound only trims a chain at its ends. The gap surfaces at the row at position 3.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/platform-key-valid",
+      "kind": "bulk",
+      "pages": [
+        "bulk/platform-key-valid/page-01.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "00000000-0000-0000-0000-000000000000",
+          "firstPosition": 1,
+          "lastPosition": 1,
+          "entries": 1
+        },
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "A platform key's walk with no filter. It holds every record chain of the Server and the platform-ops chain, whose rows carry the platform sentinel 00000000-0000-0000-0000-000000000000 as `recordId` and are signed entry by entry. The page carries `bulkExports`, one read-transparency batch per org, where an org admin's page carries `bulkExport`.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/held-back",
+      "kind": "bulk",
+      "pages": [
+        "bulk/held-back/page-01.json",
+        "bulk/held-back/page-02.json",
+        "bulk/held-back/page-03.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 7,
+          "entries": 7
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 7,
+          "entries": 7
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 7,
+          "entries": 7
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "A walk read while a transaction sat open on the database, with entries committed after that transaction began. The first page stops at the visibility ceiling: it is short, `heldBack` is true, `hasMore` is true and `retryAfterSeconds` says when to ask again. The second page, asked for while the transaction was still open, is empty and hands back the cursor it was sent. The third, read after the transaction ended, holds the entries that were waiting and ends the walk. Nothing is skipped or repeated, and the walk is whole.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/held-back-unfinished",
+      "kind": "bulk",
+      "pages": [
+        "bulk/held-back-unfinished/page-01.json",
+        "bulk/held-back-unfinished/page-02.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        },
+        {
+          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "firstPosition": 1,
+          "lastPosition": 6,
+          "entries": 6
+        }
+      ],
+      "expect": "pass",
+      "expectWalkComplete": false,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The first two pages of bulk/held-back alone. Every row verifies, but the last page reads `heldBack: true` with a cursor: the walk stopped while entries were waiting above the ceiling, so no chain is held to its tip and the walk is not complete.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/batched-valid",
+      "kind": "bulk",
+      "pages": [
+        "bulk/batched-valid/page-01.json",
+        "bulk/batched-valid/page-02.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+          "firstPosition": 1,
+          "lastPosition": 4,
+          "entries": 4
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "A walk of one record chain written under the batched signing cadence, three entries a page. Each row carries the batch marker and an empty signature, with its inclusion proof at `batch`; each page carries the signed heads its own rows name at `exportMetadata.batchHeads`, so a reader collects heads across pages.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/batched-pending-within-grace",
+      "kind": "bulk",
+      "pages": [
+        "bulk/batched-pending-within-grace/page-01.json",
+        "bulk/batched-pending-within-grace/page-02.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+          "firstPosition": 1,
+          "lastPosition": 4,
+          "entries": 4
+        }
+      ],
+      "expect": "pass",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The walk of bulk/batched-valid with the inclusion proof of the last entry removed. The entry was written less than 300 seconds before its page's `exportMetadata.exportDate`, so it is waiting for its head and not unattested. The read time is the page's own: nothing is passed to the reader.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "bulk/batched-unattested-past-grace",
+      "kind": "bulk",
+      "pages": [
+        "bulk/batched-unattested-past-grace/page-01.json",
+        "bulk/batched-unattested-past-grace/page-02.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+          "firstPosition": 1,
+          "lastPosition": 4,
+          "entries": 4
+        }
+      ],
+      "expect": "fail",
+      "failureCode": "BATCH_UNATTESTED",
+      "brokenAt": 4,
+      "brokenChain": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The same pages with every `exportMetadata.exportDate` moved 600 seconds later. The last entry carries the batch marker and no proof and was written more than 300 seconds before its page was read, so it fails as unattested.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    }
+  ]
+}

@@ -16,6 +16,9 @@
  * A walk that does not start at position 1, or does not reach its end, is a
  * slice: its entries are verified, it is held to no count or checkpoint
  * outside the positions it holds, and its verdict reads at best `unanchored`.
+ *
+ * A batched entry served without a proof is judged against the read time of
+ * its own page (`exportMetadata.exportDate`), as on a bulk walk.
  */
 import { createHash } from 'node:crypto';
 import { decode as cborDecode } from 'cborg';
@@ -33,7 +36,9 @@ import {
   entryOfRow,
   heldByPages,
   isRecord,
+  latestReadTime,
   mergePageMetadata,
+  pageReadTimes,
   positionRange,
   readPages,
   walkResult,
@@ -49,9 +54,11 @@ import {
   chainNotHeldVerdict,
   groupAnchorDocuments,
   judgedThroughOf,
+  judgedThroughSourceOf,
   readCheckpointPages,
   walkAnchorsReport,
   type WalkAcknowledgements,
+  type WalkAnchorsReport,
 } from './walk-anchors.js';
 import { listedEnvelopeShas, type ChainHeldTo, type VaultCheckpointsPage } from './walk-checkpoints.js';
 
@@ -61,9 +68,9 @@ export interface VerifySchemaChainExportOptions extends Pick<VerifyExportOptions
    * chain as on a record export. On a walk that applies the first page's
    * `checkpointEvidence`, anchors are judged through its
    * `anchorsJudgedThroughIat` and its `acknowledgedRewinds` account for what
-   * they cover; otherwise through the walk's read time (`exportDate`, else
-   * the latest `evidenceReadAt` the pages state) less one second, with no
-   * acknowledgement in reach. On a slice, an anchor outside the run the walk
+   * they cover; otherwise through the walk's read time (`readTime.exportDate`,
+   * the latest page read time) less one second, with no acknowledgement in
+   * reach. On a slice, an anchor outside the run the walk
    * holds reads `chain_held_in_part`. A document of another chain reads
    * `chain_not_held`.
    */
@@ -74,9 +81,11 @@ export interface VerifySchemaChainExportOptions extends Pick<VerifyExportOptions
    */
   checkpoints?: ReadonlyArray<VaultCheckpointsPage>;
   /**
-   * When the last page of the walk was read (RFC 3339). Without it, the
-   * latest `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state
-   * dates the read, as a record export's own `exportDate` does. See
+   * When the last page of the walk was read (RFC 3339), for pages that state
+   * no read time of their own (`exportMetadata.exportDate`, which a Server
+   * from 4.0.0 writes on every page). A page that states none, with no
+   * option, is dated by the latest
+   * `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state. See
    * `VerifyBulkExportOptions.exportDate`.
    */
   exportDate?: string;
@@ -178,8 +187,9 @@ export function verifySchemaChainExport(
     }
   });
 
-  // The rows, each once, in walk order.
+  // The rows, each once, in walk order, with the page each was served on.
   const rows: ExportPageRow[] = [];
+  const rowPage: number[] = [];
   const byId = new Map<string, { row: ExportPageRow; page: number }>();
   const byPosition = new Map<number, ExportPageRow>();
   // The offset the walk's first page was read at: the position before its
@@ -211,6 +221,7 @@ export function verifySchemaChainExport(
         byPosition.set(row.chainPosition as number, row);
       }
       rows.push(row);
+      rowPage.push(i);
     }
 
     const last = i === read.length - 1;
@@ -252,7 +263,13 @@ export function verifySchemaChainExport(
 
   const pageReads = read.map(({ page }) => page.chainMetadata.checkpointEvidence?.['evidenceReadAt']).filter((t): t is string => typeof t === 'string' && !Number.isNaN(rfc3339Ms(t)));
   const latestRead = pageReads.length === 0 ? null : pageReads.reduce((a, b) => (rfc3339Ms(b) > rfc3339Ms(a) ? b : a));
-  const exportDate = options.exportDate ?? latestRead;
+  const readTimes = pageReadTimes(read.map((r) => r.page), options.exportDate, notes, latestRead === null ? null : { exportDate: latestRead, source: 'checkpoint_evidence' });
+  if (options.exportDate !== undefined && readTimes.every((t) => t.source === 'pages')) {
+    notes.push(`exportDate ${options.exportDate} was given, and every page states its own read time (exportMetadata.exportDate): each page was read at its own.`);
+  }
+  const walkRead = latestReadTime(readTimes);
+  const exportDate = walkRead.exportDate;
+  const rowReadTimes = rowPage.map((n) => readTimes[n] ?? { exportDate: null, source: null });
 
   const chains: ExportChainResult[] = [];
   let options$: VerifyExportOptions = chainOptions(options);
@@ -260,7 +277,7 @@ export function verifySchemaChainExport(
   const walkJudged = judgedThroughOf(exportDate);
   const verdicts: Array<AnchorVerdict & { chainKey: string | null }> = documents.unreadable.map((v) => ({ ...v, chainKey: null }));
   let judgedThroughIat = walkJudged;
-  let judgedThroughSource: 'exportDate' | 'checkpointEvidence' | null = walkJudged === null ? null : options.exportDate !== undefined ? 'exportDate' : 'checkpointEvidence';
+  let judgedThroughSource: WalkAnchorsReport['judgedThroughSource'] = walkJudged === null ? null : judgedThroughSourceOf(walkRead.latestSource);
   let acknowledgements: WalkAcknowledgements = { source: 'none', items: [], detail: 'The walk applies no checkpointEvidence block, so no acknowledgement of lost history is in reach and none accounts for a disagreement.' };
   if (rows.length > 0) {
     const slice = !complete;
@@ -283,7 +300,6 @@ export function verifySchemaChainExport(
       exportMetadata: {
         ...merged.meta,
         recordId: checkpointKey,
-        ...(exportDate !== null ? { exportDate } : {}),
         // The first page's block, taken whole: read before that page read the
         // whole chain, so the chain at the walk's start holds its position.
         ...(slice
@@ -322,6 +338,7 @@ export function verifySchemaChainExport(
     let heldTo: ChainHeldTo = heldByPages(last$);
     const reading: ChainReading = {
       ...(slice ? { slice: { startPosition: start, previousHash: start > 1 ? startLink : null, openEnd: tipOpen } } : {}),
+      entryReadTimes: rowReadTimes.map((t) => t.exportDate),
       identity: (list) => schemaChainIdentity(checkpointKey, statedOrgId, list),
       anchors: {
         judgedThroughIat: walkJudged,
@@ -368,7 +385,14 @@ export function verifySchemaChainExport(
       chains,
       findings,
       walk: { pages: read.length, entries: rows.length, complete, incomplete, notes },
-      readTime: { exportDate, source: options.exportDate !== undefined ? 'option' : exportDate !== null ? 'pages' : null },
+      readTime: {
+        exportDate,
+        source: walkRead.source,
+        chains: chains.map((c) => {
+          const chain = latestReadTime(rowReadTimes);
+          return { chainKey: c.chainKey, exportDate: chain.exportDate, source: chain.source };
+        }),
+      },
       anchors: walkAnchorsReport({ given: (options.anchorDocuments?.length ?? 0) > 0, judgedThroughIat, judgedThroughSource, acknowledgements, verdicts }),
       unsignedFields: merged.unsignedFields,
     }),

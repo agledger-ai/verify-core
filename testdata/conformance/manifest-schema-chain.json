@@ -1,0 +1,157 @@
+{
+  "description": "SCHEMA-CHAIN-kind conformance vectors: each is a walk of GET /v1/audit-vault/schema-chain/export for one org or for the Server-wide chain, one file per page as the AGLedger Server served it, then tamper-transformed where it is a fail vector.",
+  "formatVersion": "2.0",
+  "canonicalization": "RFC8949-CDE",
+  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "provenance": {
+    "producedBy": "AGLedger Server conformance generator",
+    "serverVersion": "4.0.0",
+    "formatVersion": "2.0"
+  },
+  "vectors": [
+    {
+      "file": "schema-chain/valid-org",
+      "kind": "schema-chain",
+      "pages": [
+        "schema-chain/valid-org/page-01.json",
+        "schema-chain/valid-org/page-02.json",
+        "schema-chain/valid-org/page-03.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "da4ec8cb-2e99-8682-9c7b-5e940e9d5c10",
+          "firstPosition": 1,
+          "lastPosition": 5,
+          "entries": 5
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "An org's schema-registry chain, five SCHEMA_REGISTERED entries, walked at two entries a page. `chainMetadata.orgId` names the org and `chainMetadata.checkpointKey` the uuid its checkpoints sign, which `expectChains` repeats. The first page carries the Server's verdict on the whole chain and later pages null. Every page carries `chainMetadata.checkpointEvidence` with the signed checkpoint over the chain's tip; the block is taken whole from one page.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "schema-chain/valid-org-ndjson",
+      "kind": "schema-chain",
+      "pages": [
+        "schema-chain/valid-org-ndjson/page-01.ndjson",
+        "schema-chain/valid-org-ndjson/page-02.ndjson",
+        "schema-chain/valid-org-ndjson/page-03.ndjson"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "da4ec8cb-2e99-8682-9c7b-5e940e9d5c10",
+          "firstPosition": 1,
+          "lastPosition": 5,
+          "entries": 5
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The walk of schema-chain/valid-org served as NDJSON: one `kind: \"metadata\"` line a page, carrying the fields of `exportMetadata` at its top level with `chainMetadata`, `verificationGuide` and the pagination fields, then one `kind: \"entry\"` line per row.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "schema-chain/valid-server-wide",
+      "kind": "schema-chain",
+      "pages": [
+        "schema-chain/valid-server-wide/page-01.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "ad7b096a-f779-817c-8e78-579cb35fe463",
+          "firstPosition": 1,
+          "lastPosition": 1,
+          "entries": 1
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The Server-wide schema chain (`serverWide=true`), the registrations with no owning org. `chainMetadata.orgId` is null, the entries sign no org, and `chainMetadata.checkpointKey` is the key derived for the null org.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "schema-chain/entry-signature-invalid",
+      "kind": "schema-chain",
+      "pages": [
+        "schema-chain/entry-signature-invalid/page-01.json",
+        "schema-chain/entry-signature-invalid/page-02.json",
+        "schema-chain/entry-signature-invalid/page-03.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "da4ec8cb-2e99-8682-9c7b-5e940e9d5c10",
+          "firstPosition": 1,
+          "lastPosition": 5,
+          "entries": 5
+        }
+      ],
+      "expect": "fail",
+      "failureCode": "CHAIN_SIGNATURE_INVALID",
+      "brokenAt": 2,
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "note": "The walk of schema-chain/valid-org with one signature byte of the second entry changed, its `payloadHash` set to the hash of the changed bytes and the third row's `previousHash` set to match. `chainMetadata.chainIntegrity` on the first page still reads true: it is the Server's verdict on the chain it held.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "schema-chain/history-sealed-server-wide",
+      "kind": "schema-chain",
+      "pages": [
+        "schema-chain/history-sealed-server-wide/page-01.json"
+      ],
+      "expectChains": [
+        {
+          "chainKey": "ad7b096a-f779-817c-8e78-579cb35fe463",
+          "firstPosition": 1,
+          "lastPosition": 1,
+          "entries": 1
+        }
+      ],
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "expectWalkComplete": true,
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "note": "The Server-wide schema chain of a Server whose vault key was Ed25519, then ES256, then ML-DSA-87. Its first entry is signed by the Ed25519 key. `exportMetadata.historySeals` carries the seal the ML-DSA-87 key signed when it retired the ES256 key, with this chain's leaf proof, so the classical history reads as sealed, as in export/history-sealed-valid. Pinned to the ML-DSA-87 key and to the Ed25519 key."
+    }
+  ]
+}

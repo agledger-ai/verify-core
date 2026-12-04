@@ -27,6 +27,11 @@
  * held there by the page content, or by a listed signed checkpoint of that
  * position (`checkpoints`). A slice from position 1 whose last position such
  * a checkpoint signs is whole through it.
+ *
+ * Each page states the instant the Server read it (`exportMetadata.exportDate`,
+ * taken after its entries and their batch proofs). A batched row served
+ * without a proof is judged against the read time of its own page, and
+ * anchors are judged through the latest page's.
  */
 import { createHash } from 'node:crypto';
 import type { AnchorDocumentInput, AnchorVerdict, RewindAcknowledgement } from './anchors.js';
@@ -39,6 +44,7 @@ import {
   chainNotHeldVerdict,
   groupAnchorDocuments,
   judgedThroughOf,
+  judgedThroughSourceOf,
   platformOpsAcknowledgements,
   readCheckpointPages,
   walkAnchorsReport,
@@ -53,11 +59,14 @@ import {
   entryOfRow,
   heldByPages,
   isRecord,
+  latestReadTime,
   mergePageMetadata,
+  pageReadTimes,
   positionRange,
   readPages,
   walkResult,
   type BulkExportPage,
+  type PageReadTime,
   type ExportChainResult,
   type ExportPageRow,
   type ExportWalkFinding,
@@ -69,10 +78,11 @@ export interface VerifyBulkExportOptions extends Pick<VerifyExportOptions, 'publ
   /**
    * Anchor documents from the Server's anchor bucket. Each is compared with
    * the chain its checkpoint signs, when the walk holds that chain, as on a
-   * record export (`VerifyExportOptions.anchorDocuments`), judged by the
-   * walk's read time (`exportDate`): an anchor signed after it is listed and
-   * not judged. With no `exportDate`, an anchor at or below the last entry
-   * the walk holds of its chain is judged and one above it is listed. On a
+   * record export (`VerifyExportOptions.anchorDocuments`), judged through the
+   * walk's read time, the latest page read time (`readTime.exportDate`): an
+   * anchor signed after it, less one second, is listed and not judged. With
+   * no page read time, an anchor at or below the last entry the walk holds of
+   * its chain is judged and one above it is listed. On a
    * chain the walk holds in part, an anchor outside the run it holds reads
    * `chain_held_in_part`. Acknowledgements of lost history are the
    * RESTORE_EPOCH entries of the platform-ops chain, when the walk holds that
@@ -90,14 +100,18 @@ export interface VerifyBulkExportOptions extends Pick<VerifyExportOptions, 'publ
    */
   checkpoints?: ReadonlyArray<VaultCheckpointsPage>;
   /**
-   * When the last page of the walk was read (RFC 3339). Bulk pages state no
-   * read time. A batched entry that carries no inclusion proof is read as
-   * waiting for its batch head when it was written within
-   * `BATCH_PENDING_GRACE_SECONDS` before this instant, and fails
-   * BATCH_UNATTESTED when written earlier. Without it every such entry fails
-   * BATCH_UNATTESTED, as on a record export that states no read time, and
-   * `readTime.undated` lists them. Every page was read at or before the last,
-   * so the last page's time excuses no entry its own page's time would not.
+   * When the last page of the walk was read (RFC 3339), for pages that state
+   * no read time of their own: a page from a Server before 4.0.0 carries no
+   * `exportMetadata.exportDate`. A page that states one is read at its own,
+   * whatever this says; `readTime` reports which source dated each chain.
+   *
+   * A batched entry that carries no inclusion proof is read as waiting for
+   * its batch head when it was written within `BATCH_PENDING_GRACE_SECONDS`
+   * before its page's read time, and fails BATCH_UNATTESTED when written
+   * earlier. An entry on a page nothing dates fails BATCH_UNATTESTED, as on
+   * a record export that states no read time, and `readTime.undated` lists
+   * it. Every page was read at or before the last, so the last page's time
+   * excuses no entry its own page's time would not.
    */
   exportDate?: string;
 }
@@ -171,6 +185,8 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
 
   // The rows, each once, by chain in the order the walk first reaches it.
   const byId = new Map<string, { row: ExportPageRow; page: number }>();
+  // The page each row kept was served on (0-based), for its read time.
+  const rowPage = new Map<ExportPageRow, number>();
   const groups = new Map<string, Map<number | string, ExportPageRow>>();
   let lastId: string | null = null;
   let cursorScope: { page: number; scope: string } | null = null;
@@ -207,6 +223,7 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
         return;
       }
       group.set(at, row);
+      rowPage.set(row, i);
     });
     if (outOfOrder) incomplete.push(`The entries through page ${n} are not in the order the Server serves them (ascending entry id): the pages are out of order or not from one walk.`);
 
@@ -244,6 +261,12 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
   });
   const complete = incomplete.length === 0;
   const entries = [...groups.values()].reduce((sum, g) => sum + g.size, 0);
+  const readTimes = pageReadTimes(read.map((r) => r.page), options.exportDate, notes);
+  const walkRead = latestReadTime(readTimes);
+  if (options.exportDate !== undefined && readTimes.every((t) => t.source === 'pages')) {
+    notes.push(`exportDate ${options.exportDate} was given, and every page states its own read time (exportMetadata.exportDate): each page was read at its own.`);
+  }
+  const rowReadTimes = (rows: readonly ExportPageRow[]): PageReadTime[] => rows.map((r) => readTimes[rowPage.get(r) ?? -1] ?? { exportDate: null, source: null });
   const query = walkQuery(read.map((r) => r.page), groups);
   if (query.filter?.to != null) upTo = query.filter.to;
 
@@ -276,7 +299,6 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
         exportMetadata: {
           ...merged.meta,
           recordId: rows[0]?.recordId ?? chainKey,
-          ...(options.exportDate !== undefined ? { exportDate: options.exportDate } : {}),
         },
         entries: rows.map(entryOfRow),
         verificationGuide: { unsignedFields: merged.unsignedFields },
@@ -286,7 +308,7 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
   }
 
   const documents = groupAnchorDocuments(options.anchorDocuments);
-  const judgedThroughIat = judgedThroughOf(options.exportDate);
+  const judgedThroughIat = judgedThroughOf(walkRead.exportDate);
   const options$ = chainOptions(options);
   const verifyPlan = (plan: Plan, acknowledgements: readonly RewindAcknowledgement[]): { result: VerifyExportResult; heldTo: ChainHeldTo } => {
     const docs = documents.byChain.get(plan.chainKey);
@@ -294,6 +316,7 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
     let heldTo = heldByPages(plan.last);
     const reading: ChainReading = {
       ...(plan.slice !== undefined ? { slice: plan.slice } : {}),
+      entryReadTimes: rowReadTimes(plan.rows).map((t) => t.exportDate),
       identity: (list) => recordChainIdentity(plan.doc.exportMetadata.recordId, list),
       anchors: {
         judgedThroughIat,
@@ -370,11 +393,18 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       chains,
       findings,
       walk: { pages: read.length, entries, complete, incomplete, notes },
-      readTime: { exportDate: options.exportDate ?? null, source: options.exportDate !== undefined ? 'option' : null },
+      readTime: {
+        exportDate: walkRead.exportDate,
+        source: walkRead.source,
+        chains: plans.map((plan) => {
+          const { exportDate, source } = latestReadTime(rowReadTimes(plan.rows));
+          return { chainKey: plan.doc.exportMetadata.recordId, exportDate, source };
+        }),
+      },
       anchors: walkAnchorsReport({
         given: (options.anchorDocuments?.length ?? 0) > 0,
         judgedThroughIat,
-        judgedThroughSource: judgedThroughIat !== null ? 'exportDate' : null,
+        judgedThroughSource: judgedThroughIat === null ? null : judgedThroughSourceOf(walkRead.latestSource),
         acknowledgements: ackSource,
         verdicts,
       }),

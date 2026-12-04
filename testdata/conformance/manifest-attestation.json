@@ -1,0 +1,72 @@
+{
+  "description": "ATTESTATION-kind conformance vectors: each is a record export holding a COMPLIANCE_ATTESTATION entry beside the GET /v1/records/{id}/compliance-records/{complianceRecordId} response whose `attestation` the entry's signed contentHash covers.",
+  "formatVersion": "2.0",
+  "canonicalization": "RFC8949-CDE",
+  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "provenance": {
+    "producedBy": "AGLedger Server conformance generator",
+    "serverVersion": "4.0.0",
+    "formatVersion": "2.0"
+  },
+  "vectors": [
+    {
+      "file": "attestation/valid",
+      "kind": "attestation",
+      "export": "attestation/valid/export.json",
+      "complianceRecords": [
+        "attestation/valid/compliance-record.json"
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "pass",
+      "expectVerdict": "trusted",
+      "note": "A record export whose chain holds a COMPLIANCE_ATTESTATION entry, beside the compliance record as GET /v1/records/{id}/compliance-records/{complianceRecordId} serves it. The entry signs `complianceRecordId`, `recordType`, `attestedBy`, `attestedAt` and `contentHash`: `sha256:` and the SHA-256 of the RFC 8785 form of the record's `attestation` object alone. The response's `recordId` is compared with the record the entry sits on, and its remaining fields (`orgId`, `createdAt`, `recordRead`) are neither hashed nor signed.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "attestation/body-altered",
+      "kind": "attestation",
+      "export": "attestation/body-altered/export.json",
+      "complianceRecords": [
+        "attestation/body-altered/compliance-record.json"
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "fail",
+      "failureCode": "CONTENT_HASH_MISMATCH",
+      "brokenAt": 4,
+      "note": "The same export beside the compliance record with one field of its `attestation` changed. The body no longer hashes to the `contentHash` the entry signs.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "attestation/attested-by-altered",
+      "kind": "attestation",
+      "export": "attestation/attested-by-altered/export.json",
+      "complianceRecords": [
+        "attestation/attested-by-altered/compliance-record.json"
+      ],
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "expect": "fail",
+      "failureCode": "CONTENT_FIELD_DRIFT",
+      "brokenAt": 4,
+      "note": "The same export beside the compliance record with `attestedBy` changed. The `attestation` body still hashes to the signed value, and the row names another attester than the entry signs.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    }
+  ]
+}

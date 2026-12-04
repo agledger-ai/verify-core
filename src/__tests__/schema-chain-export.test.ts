@@ -41,7 +41,9 @@ describe('verifySchemaChainExport: a whole walk', () => {
     expect(chain.result.entryCount).toEqual({ expectedEntries: 6, statedEntries: 8 });
     expect(chain.result.checkpointEvidence).toMatchObject({ position: 6, state: 'verified' });
     expect(r.serverStatement).toEqual({ chainIntegrity: true, chainIntegrityReason: null, brokenAtPosition: null, total: 8 });
-    expect(r.readTime).toMatchObject({ exportDate: walk()[2]!.chainMetadata.checkpointEvidence!.evidenceReadAt, source: 'pages', undated: [] });
+    // The live pages predate exportMetadata.exportDate: the checkpoint block's read time dates them.
+    expect(r.readTime).toMatchObject({ exportDate: walk()[2]!.chainMetadata.checkpointEvidence!.evidenceReadAt, source: 'checkpoint_evidence', undated: [] });
+    expect(r.readTime.chains).toEqual([{ chainKey: KEY, exportDate: walk()[2]!.chainMetadata.checkpointEvidence!.evidenceReadAt, source: 'checkpoint_evidence' }]);
   });
 
   it('reads unanchored with no pin', () => {
@@ -54,7 +56,17 @@ describe('verifySchemaChainExport: a whole walk', () => {
     expect(r.walk).toMatchObject({ pages: 1, entries: 8, complete: true });
   });
 
-  it('takes the read time the caller gives over the pages\' own', () => {
+  it('reads each page at its own exportDate, over the option and the checkpoint block', () => {
+    const pages = walk();
+    pages.forEach((p, i) => { p.exportMetadata.exportDate = `2026-12-04T17:3${i}:00Z`; });
+    const r = verifySchemaChainExport(pages, { ...pinned, exportDate: '2026-12-04T18:00:00Z' });
+    expect(r.readTime).toMatchObject({ exportDate: '2026-12-04T17:32:00Z', source: 'pages' });
+    expect(r.readTime.chains).toEqual([{ chainKey: KEY, exportDate: '2026-12-04T17:32:00Z', source: 'pages' }]);
+    expect(r.walk.notes).toContain('exportDate 2026-12-04T18:00:00Z was given, and every page states its own read time (exportMetadata.exportDate): each page was read at its own.');
+    expect(r.verdict).toBe('trusted');
+  });
+
+  it('takes the read time the caller gives over the checkpoint block, on pages that state none', () => {
     const r = verifySchemaChainExport(walk(), { ...pinned, exportDate: '2026-12-04T17:30:00Z' });
     expect(r.readTime).toMatchObject({ exportDate: '2026-12-04T17:30:00Z', source: 'option' });
     expect(r.verdict).toBe('trusted');

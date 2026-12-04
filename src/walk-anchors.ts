@@ -6,8 +6,9 @@
  *
  * Each chain the walk holds is compared with its own documents as a record
  * export's chain is (`compareCheckpointAnchors`), with three differences a
- * walk brings. Its read time is the caller's (`exportDate`, the time the last
- * page was read; an anchor signed after it less one second is not judged),
+ * walk brings. Its read time is the latest page's (each page's own
+ * `exportMetadata.exportDate`, or for pages that state none the caller's
+ * `exportDate`; an anchor signed after it less one second is not judged),
  * or, with none, the rule a dump follows: an anchor at or below the last
  * entry held is judged and one above it is not. A chain the walk holds in
  * part is judged only at the positions it holds. And the acknowledgements
@@ -47,12 +48,20 @@ export interface WalkAnchorsReport {
   applicability: CheckApplicability;
   /**
    * The latest signed iat judged on a chain read by the walk's read time
-   * (`exportDate` less one second), or null when none was given. A schema
-   * chain whose checkpoint block was applied is judged by the block's own
-   * `anchorsJudgedThroughIat`, which its `anchors.judgedThroughIat` reports.
+   * (`readTime.exportDate` less one second), or null when no page was dated.
+   * A schema chain whose checkpoint block was applied is judged by the
+   * block's own `anchorsJudgedThroughIat`, which its
+   * `anchors.judgedThroughIat` reports.
    */
   judgedThroughIat: number | null;
-  judgedThroughSource: 'exportDate' | 'checkpointEvidence' | null;
+  /**
+   * Where `judgedThroughIat` came from: `pages`, a page's own
+   * `exportMetadata.exportDate`; `exportDate`, the caller's option;
+   * `checkpointEvidence`, the schema chain's checkpoint block (its
+   * `anchorsJudgedThroughIat`, or its `evidenceReadAt` on pages that state no
+   * read time).
+   */
+  judgedThroughSource: 'pages' | 'exportDate' | 'checkpointEvidence' | null;
   acknowledgements: WalkAcknowledgements;
   /** Every document's verdict, with the chain it was compared with (null for one no chain could be read from). */
   verdicts: Array<AnchorVerdict & { chainKey: string | null }>;
@@ -64,6 +73,11 @@ export function judgedThroughOf(exportDate: string | null | undefined): number |
   if (typeof exportDate !== 'string') return null;
   const ms = rfc3339Ms(exportDate);
   return Number.isNaN(ms) ? null : Math.floor(ms / 1000) - 1;
+}
+
+/** The `judgedThroughSource` a page read-time source gives. */
+export function judgedThroughSourceOf(source: 'pages' | 'option' | 'checkpoint_evidence' | null): WalkAnchorsReport['judgedThroughSource'] {
+  return source === 'pages' ? 'pages' : source === 'option' ? 'exportDate' : source === 'checkpoint_evidence' ? 'checkpointEvidence' : null;
 }
 
 /** Throw `TypeError` on an `anchorDocuments` option that is not `{ source, document, objectKey? }[]`. */
