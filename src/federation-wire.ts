@@ -733,6 +733,7 @@ export interface FederationCoSignInput {
   /** Exactly the fields in {@link FEDERATION_CO_SIGN_CLAIM_FIELDS}. */
   claim: Record<string, unknown>;
   counterSignature: string;
+  /** The counterparty Server's federation key: ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key a Server before 4.0.0 held (its signatures are 128 hex characters). */
   signerPublicKey: string;
 }
 

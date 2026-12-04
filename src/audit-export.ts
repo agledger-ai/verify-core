@@ -510,14 +510,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Verify one record's `/audit-export` document offline.
- *
- * Throws `TypeError` when the document is not an export at all (no
- * `exportMetadata` object, or `entries` that is not an array), on a malformed
- * option, and on `distrustedKeys` without `trustAnchors`. A malformed entry
- * inside a well-formed document is a failure code on that entry, never a throw.
- */
-/**
  * Which of the Server's cross-record exports a document is, or null: a page
  * of `GET /v1/audit-vault/export` (`'bulk'`) or of
  * `GET /v1/audit-vault/schema-chain/export` (`'schema-chain'`). Both carry
@@ -538,6 +530,14 @@ export const NOT_A_RECORD_EXPORT: Readonly<Record<'bulk' | 'schema-chain', strin
     'This is a page of GET /v1/audit-vault/schema-chain/export, a schema-registry chain, not a record\'s audit export, and no verdict was reached on it. The schema-registry chains are verified from a dump directory with @agledger/verify.',
 };
 
+/**
+ * Verify one record's `/audit-export` document offline.
+ *
+ * Throws `TypeError` when the document is not an export at all (no
+ * `exportMetadata` object, or `entries` that is not an array), on a malformed
+ * option, and on `distrustedKeys` without `trustAnchors`. A malformed entry
+ * inside a well-formed document is a failure code on that entry, never a throw.
+ */
 export function verifyAuditExport(
   exportData: RecordAuditExportInput,
   given: VerifyExportOptions = {},
