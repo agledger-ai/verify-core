@@ -673,8 +673,10 @@ signature failure, the same way an Ed25519 chain reads on a FIPS-locked host.
 
 A vault key can be an ECDSA P-384 key, the algorithm a Server on a FIPS host
 signs with. Its signatures carry COSE `alg` -35 and are ECDSA over SHA-384 as
-raw `r||s` (96 bytes); the unsigned sentinel is 96 zero bytes. -35 is the only
-label taken for a P-384 key, on chain entries and on key statements.
+raw `r||s` (96 bytes). -35 is the only label taken for a P-384 key, on chain
+entries and on key statements. An entry written with no key carries the
+Server's default sentinel on every host, a FIPS one included: `alg` -50 and
+4627 zero bytes. It is read as unsigned by its null `signingKeyId`.
 
 ### Asking about an algorithm directly
 
