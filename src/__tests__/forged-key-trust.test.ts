@@ -84,7 +84,7 @@ describe('under the ES384 pin alone, a key is trusted through the half of a stat
       expect(reruns.data).toBe(before.data + 1);
       expect(r.uncomputable).toMatchObject({ assumed: 'data', consequences: [] });
       expect(r.uncomputable.anchorAlgorithms).toBeUndefined();
-      expect(unverifiableDetail(r.uncomputable)).toMatch(/Every key was trusted through signatures this host computed; only signatures over data were left unchecked\./);
+      expect(unverifiableDetail(r.uncomputable)).toMatch(/Every key a signature here was checked under was trusted through signatures this host computed; only signatures over data were left unchecked\./);
       // The primary run's reading does not change: the Ed25519 key is undecided.
       expect(r.keyTrust.undecidedKeyIds).toEqual([g.ed25519.kid]);
     });

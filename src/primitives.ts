@@ -777,7 +777,7 @@ export function unverifiableDetail(
       `The other findings listed (${listOf(consequences)}) follow from those checks: with them verified, nothing fails. They are listed, and they are not evidence of tampering.`,
     );
   }
-  const anchored = uncomputable.assumed === 'data' ? ' Every key was trusted through signatures this host computed; only signatures over data were left unchecked.' : '';
+  const anchored = uncomputable.assumed === 'data' ? ' Every key a signature here was checked under was trusted through signatures this host computed; only signatures over data were left unchecked.' : '';
   parts.push(`Nothing was found wrong and nothing was verified: those signatures were never checked, so the chain is neither verified nor refuted.${anchored} This is NOT tamper evidence, and it is not a pass.`);
   if (host.length > 0) parts.push(`Re-run the verification on a host whose runtime computes ${refused}; the input is portable and the verification is offline.`);
   if (build.length > 0) parts.push('Upgrade the verifier to a build that computes it, and verify again.');

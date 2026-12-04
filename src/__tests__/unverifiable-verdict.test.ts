@@ -175,7 +175,7 @@ describe('verifyAuditExport on a host whose runtime refuses Ed25519', () => {
         expect(r.verdict).toBe('unverifiable');
         expect(r.uncomputable.assumed).toBe('data');
         expect(r.uncomputable.consequences).toEqual([]);
-        expect(unverifiableDetail(r.uncomputable)).toMatch(/Every key was trusted through signatures this host computed; only signatures over data were left unchecked\./);
+        expect(unverifiableDetail(r.uncomputable)).toMatch(/Every key a signature here was checked under was trusted through signatures this host computed; only signatures over data were left unchecked\./);
       });
 
       it(`${shape}: the ES384 pin alone, one this host computes`, () => {
