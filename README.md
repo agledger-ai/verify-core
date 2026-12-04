@@ -1096,18 +1096,98 @@ Both are normalized at the boundary; anything else throws `TypeError`
 
 ## Org-read log
 
-The cross-party read log (`org_admin_reads`) is an RFC 9162 §2.1 Merkle tree,
-the same construction SCITT Receipts use. Its hashes are lowercase hex:
+Every read an org admin makes of another party's record is a leaf of a
+per-org RFC 9162 Merkle tree, and the Server signs a tree head over it on a
+schedule. Three functions verify what the read-log API serves, offline:
+
+| Function | Input | Establishes |
+|---|---|---|
+| `verifyOrgReadCheckpoint(checkpoint, options)` | one tree head (`GET /v1/audit/org-reads/checkpoints`, one item of `data`, or the co-sign response) | the tree size and root the Server signed for the org, at the time it signed them, under an anchored key in its window; a witness co-signature under `cosignerKeys` |
+| `verifyOrgReadProof(proof, checkpoint, leaf, options)` | the `.../checkpoints/{id}/proof?leaf=` response, its tree head, and the leaf | the tree head, then the audit path from the leaf hash at its index to the signed root |
+| `verifyOrgReadLog(entries, checkpoints, options)` | pages of `GET /v1/audit/org-reads` and of `.../checkpoints` | the leaves in order, recomputed into the signed root of every tree head they reach |
+
+```ts
+import { readFileSync } from 'node:fs';
+import { verifyOrgReadCheckpoint, verifyOrgReadLog, verifyOrgReadProof } from '@agledger/verify-core';
+import type { OrgReadCheckpointInput, OrgReadCheckpointsPage, OrgReadEntriesPage, OrgReadEntryInput, OrgReadProofInput, VerifyOrgReadOptions } from '@agledger/verify-core';
+
+const read = <T>(file: string): T => JSON.parse(readFileSync(file, 'utf8')) as T;
+const options: VerifyOrgReadOptions = {
+  publicKeys: read('verification-keys.json'), // GET /v1/verification-keys, as served
+  trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
+};
+
+const checkpoint = read<OrgReadCheckpointInput>('checkpoint.json');
+const head = verifyOrgReadCheckpoint(checkpoint, options);
+console.log(head.verdict, head.checkpoint.treeSize, head.checkpoint.rootHash);
+
+const proof = read<OrgReadProofInput>('proof.json');
+const entry = read<OrgReadEntryInput>('entry.json'); // one row of GET /v1/audit/org-reads
+console.log(verifyOrgReadProof(proof, checkpoint, entry, options).inclusion); // 'included' or 'failed'
+
+const walk = verifyOrgReadLog(read<OrgReadEntriesPage>('org-reads.json'), read<OrgReadCheckpointsPage>('checkpoints.json'), options);
+console.log(walk.verdict, walk.heldTo); // { by: 'signed_checkpoint', treeSize, checkpointId, detail }
+```
+
+Each result carries the house verdict (`trusted`, `unanchored`, `unverifiable`,
+`failed`), `brokenAt` and `findings` with a canonical code, `keyTrust`,
+`uncomputable`, and `runtime` below the Node.js floor, read as on
+`verifyAuditExport`.
+
+What each input binds:
+
+- **A tree head** is held to its own envelope. The claim signs the root as
+  its subject digest and `chain_tip_hash`, the tree size as its position and
+  `count`, `range` 0 to size minus 1, the org as `sub` (equal to `logId`), the
+  key id as `kid`, and `checkpointAt` as `iat` to the second. A served field
+  that differs fails `TENANT_CHECKPOINT_CLAIM_MISMATCH`. The key's window is
+  placed at `checkpointAt`. A tree head with no `signingKeyId` written after
+  the earliest key activation fails `TENANT_CHECKPOINT_UNSIGNED`; one written
+  before it is reported `unsigned` and anchors nothing.
+- **A leaf** is a row of the listing or a row of a dump's `org_admin_reads`.
+  A listing row carries the leaf hash and no envelope, so its hash is placed
+  in the tree and its other columns (record, reader, time, context) are bound
+  to nothing signed: `leaf.fieldsBound` and `fieldsBound` say `false`. A dump
+  row carries the envelope (`cose_sign1`): its leaf hash is recomputed from
+  those bytes (`TENANT_READ_LEAF_HASH_MISMATCH` when it differs from the
+  served `leaf_hash`), its signature is verified, and its columns are held to
+  its claim (`TENANT_READ_CLAIM_MISMATCH`, `TENANT_READ_OIDC_MISMATCH`).
+- **A walk** recomputes the root of every tree head whose size the leaves
+  reach, from index 0 (`TENANT_CHECKPOINT_ROOT_MISMATCH`). A tree head above
+  the last leaf given, or every tree head when the leaves start above 0, is
+  verified on its own and reported `leaves: 'not_comparable'`. `heldTo` names
+  the largest tree head the leaves were recomputed into, and its `detail`
+  names the leaves after it that only the listing holds. Two tree heads of one
+  size with different roots fail `TENANT_CHECKPOINT_FORK`; two different rows
+  at one index fail `EXPORT_PAGE_CONFLICT`; a missing index fails
+  `TENANT_READ_LEAF_INDEX_GAP`.
+
+A witness co-signature (`witnessKeyId`, `witnessSignature`) is stored by the
+Server as given and verified here over the tree head's envelope bytes (the
+decoded `coseSign1Base64`), under the key `cosignerKeys` gives for its
+`witnessKeyId`: `{ [witnessKeyId]: spkiBase64 }` or `[{ keyId, publicKey }]`.
+The signature is read as hex or base64; Ed25519, ECDSA (raw `r||s` or DER) and
+ML-DSA keys are taken. `checkpoint.cosignature.state` reads `verified`,
+`failed`, `no_key` (none given for its id), `not_checked` (this host cannot
+compute its algorithm) or `absent`. A failed one is
+`TENANT_CHECKPOINT_COSIGNATURE_INVALID`, and so is a missing or unverified one
+under `requireCosignature: true`.
+
+The tree's hashes are lowercase hex, and the primitives are exported:
 
 ```ts
 import { orgReadLeafHash, orgReadMerkleRoot, verifyOrgReadInclusion } from '@agledger/verify-core';
 
-// leaf_hash = hex(sha256(0x00 || cose_sign1)); a checkpoint's root is the RFC 9162 root over them.
+// leaf_hash = hex(sha256(0x00 || cose_sign1)); a tree head's root is the RFC 9162 root over them.
 const leaf = orgReadLeafHash(Buffer.from('cose-sign1-bytes'));
 const root = orgReadMerkleRoot([leaf]);
-// An inclusion proof from GET /v1/audit/org-reads/checkpoints/{id}/proof; a one-leaf tree has an empty path.
+// A one-leaf tree has an empty path.
 console.log(root === leaf, verifyOrgReadInclusion(leaf, 0, 1, [], root!)); // true true
 ```
+
+`orgReadDocumentKind(value)` names which of these documents a parsed JSON
+value is: `org-read-checkpoint`, `org-read-checkpoints`, `org-read-proof`,
+`org-read-entries`, `org-read-entry`, or `null`.
 
 ## Canonical failure taxonomy
 

@@ -267,3 +267,22 @@ export type {
 export { judgeListedCheckpoints } from './walk-checkpoints.js';
 export type { ChainHeldTo, ListedCheckpointFinding, ListedCheckpointOutcome, ListedCheckpointView, VaultCheckpointRow, VaultCheckpointsPage } from './walk-checkpoints.js';
 export type { WalkAcknowledgements, WalkAnchorsReport } from './walk-anchors.js';
+export { orgReadDocumentKind, verifyOrgReadCheckpoint, verifyOrgReadLog, verifyOrgReadProof } from './read-log.js';
+export type {
+  OrgReadCheckpointInput,
+  OrgReadCheckpointReport,
+  OrgReadCheckpointsPage,
+  OrgReadCosignatureReport,
+  OrgReadCosignerKey,
+  OrgReadDumpRow,
+  OrgReadEntriesPage,
+  OrgReadEntryInput,
+  OrgReadFinding,
+  OrgReadLeafReport,
+  OrgReadListedCheckpoint,
+  OrgReadProofInput,
+  VerifyOrgReadCheckpointResult,
+  VerifyOrgReadLogResult,
+  VerifyOrgReadOptions,
+  VerifyOrgReadProofResult,
+} from './read-log.js';

@@ -28,6 +28,7 @@ import {
   type CheckApplicability,
   type EvidenceBindingCounts,
   type HistorySealCounts,
+  type KeyRegistry,
   type NormalizedEntry,
   type OptionalCheck,
   type SignatureCoverage,
@@ -68,6 +69,7 @@ import {
   verdictOf,
   type DistrustedKey,
   type KeyStatementInput,
+  type KeyTrust,
   type KeyTrustReport,
   type PublishedKeyStatement,
   type TrustKeyInput,
@@ -1160,6 +1162,61 @@ export function signedRecordId(
   };
 }
 
+/** The keys a document that carries none of its own is verified under: what `suppliedKeyContext` returns. */
+export interface SuppliedKeyContext {
+  /** The supplied keys, marked with the walk's verdict when `trustAnchors` were given. */
+  keys: KeyRegistry;
+  trust: KeyTrust | null;
+  /** The earliest activation among the supplied keys and the keys the walk trusts (see `earliestKeyActivation`). */
+  signingSince: string | null;
+  /** The walk's report, before it is settled against the signatures that verified. */
+  walkReport: KeyTrustReport;
+  /** The SPKI of every supplied key, for the could-not-compute accounting. */
+  publicKeys: string[];
+}
+
+/**
+ * Resolve `publicKeys`, `trustAnchors` and `distrustedKeys` exactly as
+ * `verifyAuditExport` does for an export that embeds no key of its own: the
+ * same shapes accepted (the `/v1/verification-keys` body included), the same
+ * `TypeError`s at the boundary, the same walk from the anchors over the
+ * statements the supplied keys carry. Internal to this package: the read-log
+ * reader verifies documents that carry no keys with it.
+ */
+export function suppliedKeyContext(
+  fn: string,
+  given: Pick<VerifyExportOptions, 'publicKeys' | 'trustAnchors' | 'distrustedKeys'>,
+): SuppliedKeyContext {
+  const options: VerifyExportOptions = isKeysEnvelope(given.publicKeys) ? { ...given, publicKeys: given.publicKeys.data } : { ...given };
+  if ((options.trustAnchors === undefined || options.trustAnchors.length === 0)
+    && options.distrustedKeys !== undefined && options.distrustedKeys.length > 0) {
+    throw new TypeError(`${fn}: distrustedKeys act only inside the key-statement walk, which runs from trustAnchors; pass trustAnchors as well.`);
+  }
+  assertNotPinnedAndDistrusted(options.trustAnchors, options.distrustedKeys);
+  // Refused here under the caller's own name, before the shared resolution reads them.
+  normalizeSuppliedKeys(options.publicKeys, fn);
+  const bare: RecordAuditExportInput = { exportMetadata: { recordId: '' }, entries: [] };
+  const resolved = resolveKeys(bare, options);
+  let keys = buildKeyRegistry(resolved);
+  const trust = options.trustAnchors !== undefined && options.trustAnchors.length > 0
+    ? computeKeyTrust({
+        keys: trustKeysOf(bare, options),
+        statements: trustStatementsOf(bare, options),
+        trustAnchors: options.trustAnchors,
+        ...(options.distrustedKeys !== undefined ? { distrustedKeys: options.distrustedKeys } : {}),
+      })
+    : null;
+  if (trust !== null) keys = applyKeyTrust(keys, trust);
+  const signedActivations = trust === null ? [] : [...trust.byDigest.values()].filter((k) => k.trusted);
+  return {
+    keys,
+    trust,
+    signingSince: earliestKeyActivation([...resolved, ...signedActivations]),
+    walkReport: reportKeyTrust(keys, trust, null),
+    publicKeys: resolved.map((k) => k.spkiBase64),
+  };
+}
+
 const EXPORT_OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'anchorDocuments', 'complianceRecords'] as const satisfies ReadonlyArray<keyof VerifyExportOptions>;
 
 function isKeysEnvelope(value: VerifyExportOptions['publicKeys']): value is { data: ReadonlyArray<SuppliedKeyEntry> } {
@@ -1361,6 +1418,7 @@ interface NormalizedSuppliedEntry {
  */
 function normalizeSuppliedKeys(
   publicKeys: VerifyExportOptions['publicKeys'],
+  fn = 'verifyAuditExport',
 ): NormalizedSuppliedEntry[] | null {
   if (publicKeys === undefined || publicKeys === null) return null;
 
@@ -1368,7 +1426,7 @@ function normalizeSuppliedKeys(
     return publicKeys.map((entry, i) => {
       if (entry === null || typeof entry !== 'object') {
         throw new TypeError(
-          `verifyAuditExport: publicKeys[${i}] is not an object (got ${typeof entry}). ` +
+          `${fn}: publicKeys[${i}] is not an object (got ${typeof entry}). ` +
             `Expected { keyId, publicKey } entries, e.g. the .data[] from client.verificationKeys.list().`,
         );
       }
@@ -1376,7 +1434,7 @@ function normalizeSuppliedKeys(
       const publicKey = (entry as { publicKey?: unknown }).publicKey;
       if (typeof keyId !== 'string' || typeof publicKey !== 'string') {
         throw new TypeError(
-          `verifyAuditExport: publicKeys[${i}] is missing required string fields { keyId, publicKey } ` +
+          `${fn}: publicKeys[${i}] is missing required string fields { keyId, publicKey } ` +
             `(got keyId=${typeof keyId}, publicKey=${typeof publicKey}). ` +
             `Expected the SDK VerificationKey shape: publicKey must be SPKI DER base64.`,
         );
@@ -1389,7 +1447,7 @@ function normalizeSuppliedKeys(
       for (const [edge, value] of [['activatedAt', activatedAt], ['retiredAt', retiredAt]] as const) {
         if (value !== undefined && value !== null && (typeof value !== 'string' || Number.isNaN(instantMs(value)))) {
           throw new TypeError(
-            `verifyAuditExport: publicKeys[${i}] (key ${keyId}) has ${edge} ${JSON.stringify(value)}, which is not an RFC 3339 instant ` +
+            `${fn}: publicKeys[${i}] (key ${keyId}) has ${edge} ${JSON.stringify(value)}, which is not an RFC 3339 instant ` +
               '(2026-09-01T00:00:00.000Z: a T, an offset or Z, a real calendar date).',
           );
         }
@@ -1402,7 +1460,7 @@ function normalizeSuppliedKeys(
 
   if (typeof publicKeys !== 'object') {
     throw new TypeError(
-      `verifyAuditExport: publicKeys must be a Record<keyId, base64SpkiDer> or an array of ` +
+      `${fn}: publicKeys must be a Record<keyId, base64SpkiDer> or an array of ` +
         `{ keyId, publicKey } entries (got ${typeof publicKeys}).`,
     );
   }
@@ -1411,7 +1469,7 @@ function normalizeSuppliedKeys(
   for (const [keyId, value] of Object.entries(publicKeys)) {
     if (typeof value !== 'string') {
       throw new TypeError(
-        `verifyAuditExport: publicKeys["${keyId}"] is not a base64 string (got ${typeof value}). ` +
+        `${fn}: publicKeys["${keyId}"] is not a base64 string (got ${typeof value}). ` +
           `If you passed the .data[] from client.verificationKeys.list(), pass it as an array, ` +
           `not via Object.fromEntries on the raw list.`,
       );
