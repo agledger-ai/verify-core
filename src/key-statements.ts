@@ -308,17 +308,6 @@ export interface KeyTrust {
   statements: { total: number; valid: number; invalid: number; unverifiable: number };
 }
 
-/**
- * What a `distrustedKeys` entry covers for one key, as the Server's
- * `distrustSpans` gives it. `cutoff`: the instant from which what the key
- * signs counts for nothing (the entry's own, else `retiredAt`; null: trusted
- * for nothing). `retiredAt`: the earliest retirement of the key that a key
- * which is not distrusted signs, reached from the anchors without passing
- * through a distrusted key, each closure's signed `retiredAt` capped at its
- * own write time (null: none). On a dump, what the key signed before
- * `retiredAt` and outside its trust is accounted for, and listed rather than
- * failed; what it signed after `retiredAt` is not.
- */
 /** A closure the walk counts, signed by a key it trusts: what a history seal is bound to. */
 export interface CountedClosure {
   /** SHA-256 (lowercase hex) of the closure's signed payload bytes. */
@@ -331,6 +320,17 @@ export interface CountedClosure {
   history: { seal: string; root: string; treeSize: number } | null;
 }
 
+/**
+ * What a `distrustedKeys` entry covers for one key, as the Server's
+ * `distrustSpans` gives it. `cutoff`: the instant from which what the key
+ * signs counts for nothing (the entry's own, else `retiredAt`; null: trusted
+ * for nothing). `retiredAt`: the earliest retirement of the key that a key
+ * which is not distrusted signs, reached from the anchors without passing
+ * through a distrusted key, each closure's signed `retiredAt` capped at its
+ * own write time (null: none). On a dump, what the key signed before
+ * `retiredAt` and outside its trust is accounted for, and listed rather than
+ * failed; what it signed after `retiredAt` is not.
+ */
 export interface DistrustSpan {
   cutoff: string | null;
   retiredAt: string | null;
