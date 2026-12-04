@@ -220,13 +220,30 @@ export function resolveKeyAlgorithmOrHostRefused(publicKeyBase64: string): KeyAl
   return resolved === 'unparseable' ? runtimeRefusedKey(publicKeyBase64) ?? resolved : resolved;
 }
 
+/** Whether `der` is exactly one DER element: a definite length that ends where the buffer does. */
+function isOneDerElement(der: Uint8Array): boolean {
+  if (der.length < 2) return false;
+  const first = der[1] ?? 0;
+  if (first < 0x80) return der.length === 2 + first;
+  const lengthBytes = first & 0x7f;
+  if (lengthBytes === 0 || lengthBytes > 4 || der.length < 2 + lengthBytes) return false;
+  let length = 0;
+  for (let i = 0; i < lengthBytes; i++) length = length * 256 + (der[2 + i] ?? 0);
+  return der.length === 2 + lengthBytes + length;
+}
+
 function resolveOnHost(publicKeyBase64: string): KeyAlgorithm | 'unparseable' | 'unrecognized' {
   const cached = KEY_ALG_CACHE.get(publicKeyBase64);
   if (cached !== undefined) return cached;
   let resolved: KeyAlgorithm | 'unparseable' | 'unrecognized';
   try {
+    const der = Buffer.from(publicKeyBase64, 'base64');
+    // OpenSSL loads a key and ignores whatever follows it. Bytes after the
+    // SPKI structure are not part of any key the Server published, so such
+    // input is not a public key here.
+    if (!isOneDerElement(der)) throw new TypeError('trailing bytes after the SPKI structure');
     const keyObj = createPublicKey({
-      key: Buffer.from(publicKeyBase64, 'base64'),
+      key: der,
       format: 'der',
       type: 'spki',
     });
@@ -266,6 +283,7 @@ export function verifyEd25519Bytes(
   signature: Uint8Array,
 ): boolean {
   try {
+    if (!isOneDerElement(Buffer.from(publicKeyBase64, 'base64'))) return false;
     const publicKeyObj = createPublicKey({
       key: Buffer.from(publicKeyBase64, 'base64'),
       format: 'der',
@@ -306,6 +324,7 @@ function dispatchVerify(
   // test already ran and failed) reads as verified. The known-answer test
   // itself never lands here: it runs only while the cache holds no answer.
   if (assumeHostRefusedVerified && keyAlg.verifiable && RUNTIME_SUPPORT_CACHE.get(keyAlg) === false) return true;
+  if (!isOneDerElement(Buffer.from(publicKeyBase64, 'base64'))) return false;
   const keyObj = createPublicKey({
     key: Buffer.from(publicKeyBase64, 'base64'),
     format: 'der',
