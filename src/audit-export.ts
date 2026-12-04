@@ -41,6 +41,9 @@ import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
+import type { AcknowledgementReport, AnchorDocumentInput } from './anchors.js';
+import { readComplianceRecords, verifyAttestations, type AttestationReport, type ComplianceRecordInput } from './attestation.js';
+import { verifyCheckpointCoverage, verifyExportAnchors, type CheckpointCoverageReport, type ExportAnchorsReport } from './export-anchors.js';
 import { decodeCoseSign1, decodePredicate, anchorAlgorithms, hasComputableAnchor, isVerifyingAsIfHostComputed, runtimeBelowFloor, uncomputableAlgorithms, verifyAsIfHostComputed, type AgentPublicKeyJwk, type RuntimeBelowFloor, type Uncomputable } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
 import {
@@ -368,6 +371,24 @@ export interface VerifyExportOptions {
    * `TypeError`.
    */
   expectedEntryCount?: number;
+  /**
+   * Anchor documents read from the anchor bucket
+   * (`vault-anchors/<instanceId>/<chainKey>/<chainPosition>.json`), each as
+   * `{ source, document, objectKey? }` with `document` the parsed JSON. Each
+   * checkpoint a document carries that verifies under the export's keys is
+   * compared with the chain (`anchors`); an unaccounted cut, rewrite or fork
+   * fails ANCHOR_CHAIN_CUT, ANCHOR_CHAIN_REWRITTEN or ANCHOR_FORK. Anything
+   * else throws `TypeError`.
+   */
+  anchorDocuments?: ReadonlyArray<AnchorDocumentInput>;
+  /**
+   * Compliance records as `GET /v1/records/{id}/compliance-records/{complianceRecordId}`
+   * serves them: one response, an array, or the list body `{ data: [...] }`.
+   * Each is bound by its `id` to the COMPLIANCE_ATTESTATION entry that names
+   * it, and its attestation is held to the signed contentHash
+   * (`attestation_bodies`). Anything else throws `TypeError`.
+   */
+  complianceRecords?: ComplianceRecordInput | ReadonlyArray<ComplianceRecordInput> | { data: ReadonlyArray<ComplianceRecordInput> };
 }
 
 export interface EntryVerificationResult {
@@ -386,8 +407,12 @@ export interface EntryVerificationResult {
  * `checkpoint_evidence`, `applied` when the export embeds a checkpoint and it
  * was verified against the chain; and `receipts`, `applied` when the export
  * carries Receipts (`?receipts=true`) and each was verified.
+ *
+ * `anchors` is `applied` when `anchorDocuments` were given and at least one
+ * checkpoint in them was compared with the chain, and `attestation_bodies`
+ * when `complianceRecords` were given and at least one was held to an entry.
  */
-export type ExportOptionalCheck = OptionalCheck | 'entry_count' | 'checkpoint_evidence' | 'receipts';
+export type ExportOptionalCheck = OptionalCheck | 'entry_count' | 'checkpoint_evidence' | 'receipts' | 'anchors' | 'attestation_bodies';
 
 export interface VerifyExportResult {
   valid: boolean;
@@ -495,6 +520,32 @@ export interface VerifyExportResult {
   /** Receipts on a `?receipts=true` export: present vs verified. */
   receipts: ReceiptCounts;
   /**
+   * The coverage fields of `checkpointEvidence` (`lastEntryPosition`,
+   * `coveredThroughPosition`, `coverage`, `uncoveredFromPosition`,
+   * `uncoveredEntries`) held to the entries and the embedded checkpoint. A
+   * disagreement fails CHECKPOINT_COVERAGE_MISMATCH, and a last position above
+   * the entries carried CHAIN_POSITION_GAP.
+   */
+  checkpointCoverage: CheckpointCoverageReport;
+  /**
+   * The acknowledgements of lost history `checkpointEvidence.acknowledgedRewinds`
+   * lists, each verified from its own envelope. `linkChecked` is false: an
+   * acknowledgement's link in the platform-ops chain is established only by a
+   * dump of that chain.
+   */
+  acknowledgedRewinds: AcknowledgementReport;
+  /** The supplied anchor documents against the chain (see `anchorDocuments`). */
+  anchors: ExportAnchorsReport;
+  /**
+   * The COMPLIANCE_ATTESTATION and AI_IMPACT_ASSESSMENT entries: the signed
+   * contentHash and attestedAt in the forms the Server writes, and each
+   * supplied compliance record held to its entry (see `complianceRecords`).
+   * Each entry's `serverContentBinding` is the export's
+   * `integrity.contentBinding`: the Server's own statement, unsigned, and
+   * kept out of the verdict.
+   */
+  attestations: AttestationReport;
+  /**
    * The signature checks that could not be computed on this host or by this
    * build (`CHAIN_UNSUPPORTED_ALGORITHM`, wherever it was reported), and the
    * algorithms of the export's keys behind them, on any verdict. Where the
@@ -538,20 +589,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * `GET /v1/audit-vault/schema-chain/export` (`'schema-chain'`). Both carry
  * their entries in `data` beside `chainMetadata`, where a record's audit
  * export carries `entries`. `verifyAuditExport` reads a record's audit export
- * and refuses these by name.
+ * and names the function that reads these: `verifyBulkExport` and
+ * `verifySchemaChainExport`. An NDJSON page parsed line by line is read by
+ * those functions as text.
  */
 export function auditVaultExportKind(value: unknown): 'bulk' | 'schema-chain' | null {
   if (!isRecord(value) || !Array.isArray(value.data) || !isRecord(value.chainMetadata) || 'entries' in value) return null;
   return 'chain' in value.chainMetadata || 'checkpointKey' in value.chainMetadata ? 'schema-chain' : 'bulk';
 }
 
-/** What to verify in place of a cross-record export page. */
+/** What reads a cross-record export page in place of `verifyAuditExport`. */
 export const NOT_A_RECORD_EXPORT: Readonly<Record<'bulk' | 'schema-chain', string>> = {
   bulk:
-    'This is a page of GET /v1/audit-vault/export, the export across records, not one record\'s audit export, and no verdict was reached on it. A page holds part of each chain it touches. Verify a record with its GET /v1/records/{id}/audit-export document, or every chain at once with a dump directory and @agledger/verify.',
+    'This is a page of GET /v1/audit-vault/export, the export across records, not one record\'s audit export, and verifyAuditExport reached no verdict on it. Verify the walk, every page from the first to the one whose nextCursor is null, with verifyBulkExport (agledger-verify reads the page files or their directory).',
   'schema-chain':
-    'This is a page of GET /v1/audit-vault/schema-chain/export, a schema-registry chain, not a record\'s audit export, and no verdict was reached on it. The schema-registry chains are verified from a dump directory with @agledger/verify.',
+    'This is a page of GET /v1/audit-vault/schema-chain/export, a schema-registry chain, not a record\'s audit export, and verifyAuditExport reached no verdict on it. Verify the walk, every page from the first to the one whose nextCursor is null, with verifySchemaChainExport (agledger-verify reads the page files or their directory).',
 };
+
+/**
+ * How a cross-record export's reader holds one chain it took from the pages:
+ * the run of positions the pages carry, and what the entries' signed identity
+ * is held to in place of the record id. Set by `bulk-export.ts` and
+ * `schema-chain-export.ts` on the document they build for each chain, and
+ * read by every run `verifyAuditExport` makes on that document, reruns
+ * included.
+ */
+export interface ChainReading {
+  slice?: { startPosition: number; previousHash: string | null; openEnd?: boolean };
+  identity?: (entries: ReadonlyArray<unknown>) => { recordId: string; finding?: NonNullable<VerifyExportResult['brokenAt']> };
+}
+
+const READINGS = new WeakMap<object, ChainReading>();
+
+/** `verifyAuditExport` on a document built for one chain of a cross-record export. Internal to this package. */
+export function verifyExportChain(exportData: RecordAuditExportInput, options: VerifyExportOptions, reading: ChainReading): VerifyExportResult {
+  READINGS.set(exportData, reading);
+  return verifyAuditExport(exportData, options);
+}
 
 /**
  * Verify one record's `/audit-export` document offline.
@@ -572,6 +646,8 @@ export function verifyAuditExport(
     || (exportData.entries !== undefined && exportData.entries !== null && !Array.isArray(exportData.entries))) {
     throw new TypeError('Expected an /audit-export document: { exportMetadata: { recordId, ... }, entries: [...] }.');
   }
+  const anchorDocuments = readAnchorDocumentsOption(options.anchorDocuments);
+  const complianceRecords = options.complianceRecords !== undefined ? readComplianceRecords(options.complianceRecords) : undefined;
   const otherExport = auditVaultExportKind(exportData);
   if (otherExport !== null) throw new TypeError(NOT_A_RECORD_EXPORT[otherExport]);
   if ((options.trustAnchors === undefined || options.trustAnchors.length === 0)
@@ -742,7 +818,9 @@ export function verifyAuditExport(
     historySealProofs.set(id.toLowerCase(), isRecord(proof) ? (proof as unknown as HistorySealProofInput) : null);
   }
 
+  const reading = READINGS.get(exportData);
   const chain = verifyChain(normalized, keys, {
+    ...(reading?.slice !== undefined ? { slice: reading.slice } : {}),
     batchHeads,
     batchPendingSince,
     historySeals,
@@ -764,7 +842,7 @@ export function verifyAuditExport(
   // at position 0, the place for findings that precede the walk.
   const registryFinding = keyTrust.findings[0];
   const count = statedEntryCount(meta, entries.length, options.expectedEntryCount);
-  const identity = signedRecordId(meta.recordId, entries);
+  const identity = reading?.identity !== undefined ? reading.identity(entries) : signedRecordId(meta.recordId, entries);
   const checkpoint = verifyExportCheckpoint(meta.recordId, meta.checkpointEvidence, normalized, keys, signingSince);
   const receipts = verifyExportReceipts(
     normalized.map((n, i) => {
@@ -774,18 +852,35 @@ export function verifyAuditExport(
     }),
     keys,
   );
+  const positions = normalized.map((n) => n.chainPosition);
+  const coverage = verifyCheckpointCoverage(meta.checkpointEvidence, positions);
+  const bucket = verifyExportAnchors(identity.recordId, meta.checkpointEvidence, normalized, anchorDocuments, keys, signingSince);
+  const attestation = verifyAttestations(
+    identity.recordId,
+    normalized.map((n, i) => {
+      const raw: unknown = entries[i];
+      const integrity: unknown = isRecord(raw) ? raw.integrity : undefined;
+      return { chainPosition: n.chainPosition, coseSign1: n.coseSign1, contentBinding: isRecord(integrity) ? integrity.contentBinding : undefined };
+    }),
+    complianceRecords,
+  );
+  // Placed after every earlier export-level finding, so the break a result
+  // names on an export without these inputs is unchanged.
+  const evidenceFindings = [coverage.finding, ...bucket.findings, ...attestation.findings]
+    .flatMap((f) => (f !== undefined ? [{ position: f.position, code: f.code, detail: f.detail }] : []));
   const firstBreak = chain.brokenAt
     ? { position: chain.brokenAt.position, code: chain.brokenAt.code, detail: chain.brokenAt.detail }
     : registryFinding
       ? { position: 0, code: registryFinding.code, detail: registryFinding.detail }
-      : identity.finding ?? checkpoint.finding ?? count.finding ?? receipts.finding;
+      : identity.finding ?? checkpoint.finding ?? count.finding ?? receipts.finding ?? evidenceFindings[0];
 
   const valid = chain.valid && keyTrust.findings.length === 0 && count.finding === undefined && identity.finding === undefined
-    && checkpoint.finding === undefined && receipts.finding === undefined;
+    && checkpoint.finding === undefined && receipts.finding === undefined && evidenceFindings.length === 0;
   const failureCodes = [
     ...chain.entries.flatMap((r) => (r.failure !== undefined ? [r.failure.code] : [])),
     ...keyTrust.findings.map((f) => f.code),
     ...[identity.finding, checkpoint.finding, count.finding, receipts.finding].flatMap((f) => (f !== undefined ? [f.code] : [])),
+    ...evidenceFindings.map((f) => f.code),
   ];
   // Every signature check that could not be computed: the failures that say
   // so, and the key statements the walk could not check (which are not
@@ -854,7 +949,7 @@ export function verifyAuditExport(
   // first of them stands.
   const rerunBreak = (rerun as VerifyExportResult | null)?.brokenAt;
   const brokenAt = verdict === 'failed' && firstBreak?.code === UNSUPPORTED
-    ? firstRefutation(chain.entries, keyTrust.findings, [identity.finding, checkpoint.finding, count.finding, receipts.finding])
+    ? firstRefutation(chain.entries, keyTrust.findings, [identity.finding, checkpoint.finding, count.finding, receipts.finding, ...evidenceFindings])
       ?? (rerunBreak !== undefined && rerunBreak.code !== UNSUPPORTED ? rerunBreak : undefined)
       ?? firstBreak
     : firstBreak;
@@ -877,6 +972,8 @@ export function verifyAuditExport(
       entry_count: count.applied ? 'applied' : 'skipped_no_input',
       checkpoint_evidence: checkpoint.applicability,
       receipts: receipts.applicability,
+      anchors: bucket.anchors.applicability,
+      attestation_bodies: attestation.report.applicability,
     },
     keyProvenance: chain.keyProvenance,
     unsignedProjectionFields: exportData.verificationGuide?.unsignedFields ?? [],
@@ -887,6 +984,10 @@ export function verifyAuditExport(
     entryCount: count.entryCount,
     checkpointEvidence: checkpoint.report,
     receipts: receipts.counts,
+    checkpointCoverage: coverage.report,
+    acknowledgedRewinds: bucket.acknowledgedRewinds,
+    anchors: bucket.anchors,
+    attestations: attestation.report,
     keyTrust,
     uncomputable,
     ...(belowFloor !== null ? { runtime: belowFloor } : {}),
@@ -990,7 +1091,7 @@ function statedEntryCount(
  * among the entries or with the metadata, fails CHAIN_PAYLOAD_BINDING_MISMATCH,
  * and the id reported is the signed one, never the metadata's.
  */
-function signedRecordId(
+export function signedRecordId(
   stated: unknown,
   entries: ReadonlyArray<unknown>,
 ): { recordId: string; finding?: NonNullable<VerifyExportResult['brokenAt']> } {
@@ -1023,7 +1124,7 @@ function signedRecordId(
   };
 }
 
-const EXPORT_OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount'] as const satisfies ReadonlyArray<keyof VerifyExportOptions>;
+const EXPORT_OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'anchorDocuments', 'complianceRecords'] as const satisfies ReadonlyArray<keyof VerifyExportOptions>;
 
 function isKeysEnvelope(value: VerifyExportOptions['publicKeys']): value is { data: ReadonlyArray<SuppliedKeyEntry> } {
   return isRecord(value) && Array.isArray(value.data);
@@ -1086,6 +1187,18 @@ function trustStatementsOf(exportData: RecordAuditExportInput, options: VerifyEx
   return all.map(({ createdAt: _c, ...s }) => s);
 }
 
+/** The `anchorDocuments` option, held to its shape at the boundary. */
+function readAnchorDocumentsOption(value: unknown): AnchorDocumentInput[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new TypeError('verifyAuditExport: anchorDocuments must be an array of { source, document, objectKey? }.');
+  return value.map((d: unknown, i) => {
+    if (!isRecord(d) || typeof d.source !== 'string' || !('document' in d) || (d.objectKey !== undefined && typeof d.objectKey !== 'string')) {
+      throw new TypeError(`verifyAuditExport: anchorDocuments[${i}] is not { source: string, document: <parsed JSON>, objectKey?: string }.`);
+    }
+    return d as unknown as AnchorDocumentInput;
+  });
+}
+
 function earlyFailure(recordId: string, totalEntries: number, detail: string): VerifyExportResult {
   return {
     valid: false,
@@ -1108,6 +1221,8 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
       entry_count: 'skipped_no_input',
       checkpoint_evidence: 'skipped_no_input',
       receipts: 'skipped_no_input',
+      anchors: 'skipped_no_input',
+      attestation_bodies: 'skipped_no_input',
     },
     keyProvenance: { supplied: 0, embedded: 0 },
     unsignedProjectionFields: [],
@@ -1118,6 +1233,10 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
     entryCount: { expectedEntries: null, statedEntries: null },
     checkpointEvidence: { position: null, state: 'absent' },
     receipts: { present: 0, verified: 0 },
+    checkpointCoverage: { applicability: 'skipped_no_input', checked: [] },
+    acknowledgedRewinds: { applicability: 'skipped_no_input', present: 0, verified: 0, items: [], linkChecked: false },
+    anchors: { applicability: 'skipped_no_input', chainKey: recordId, judgedThroughIat: null, verdicts: [], counts: { agree: 0, disagree: 0, accounted: 0, notComparable: 0 }, findings: [], embeddedCheckpoint: null },
+    attestations: { applicability: 'skipped_no_input', entries: [], otherRecords: [] },
     keyTrust: reportKeyTrust(new Map(), null, null),
     uncomputable: { count: 0, algorithms: [], consequences: [] },
     verdict: 'failed',

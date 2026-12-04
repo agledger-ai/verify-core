@@ -217,3 +217,49 @@ export type {
   ExportCheckpointInput,
   ReceiptCounts,
 } from './export-evidence.js';
+export {
+  ANCHOR_DOCUMENT_VERSION,
+  KEY_WINDOW_CLOCK_SKEW_SECONDS,
+  VAULT_CHECKPOINT_PREDICATE_TYPE,
+  anchorDocumentChainKey,
+  anchorObjectKeyOfPath,
+  compareCheckpointAnchors,
+  placeSignedIat,
+  rewindAcknowledgementOf,
+  unreadableAnchorVerdict,
+  verifyRewindAcknowledgements,
+} from './anchors.js';
+export type {
+  AcknowledgedRewindInput,
+  AcknowledgementReport,
+  AcknowledgementVerdict,
+  AnchorChainView,
+  AnchorComparison,
+  AnchorDisagreementCode,
+  AnchorDocumentInput,
+  AnchorFinding,
+  AnchorNotComparableReason,
+  AnchorVerdict,
+  CoveredFinding,
+  RewindAcknowledgement,
+} from './anchors.js';
+export { verifyCheckpointCoverage, verifyExportAnchors } from './export-anchors.js';
+export type { CheckpointCoverageReport, ExportAnchorsReport, ExportEvidenceFinding } from './export-anchors.js';
+export { CONTENT_BOUND_ENTRY_TYPES, CONTENT_HASH_PATTERN, readComplianceRecords, verifyAttestations } from './attestation.js';
+export type { AttestationEntryReport, AttestationFinding, AttestationReport, AttestationEntryView, ComplianceRecordInput } from './attestation.js';
+export { verifyBulkExport } from './bulk-export.js';
+export type { VerifyBulkExportOptions, VerifyBulkExportResult } from './bulk-export.js';
+export { schemaCheckpointKey, verifySchemaChainExport } from './schema-chain-export.js';
+export type { VerifySchemaChainExportOptions, VerifySchemaChainExportResult } from './schema-chain-export.js';
+export type {
+  BulkExportPage,
+  ExportChainResult,
+  ExportPageMetadata,
+  ExportPageRow,
+  ExportReadTime,
+  ExportWalkFinding,
+  ExportWalkInput,
+  ExportWalkReport,
+  ExportWalkResultBase,
+  SchemaChainExportPage,
+} from './export-pages.js';

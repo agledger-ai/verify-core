@@ -15,6 +15,7 @@
  *                and `batch_head_invalid`
  *   HISTORY_*    what classical keys signed, held to the history seal an
  *                ML-DSA key signed at their retirement
+ *   EXPORT_*     the pages of a cross-record export walk, held to each other
  *   <bare>       input/format-level failures that precede any chain walk
  *
  * Every code carries an actionable next step (`suggestion`) so a result is a
@@ -101,6 +102,7 @@
 export type FailureCode =
   // --- input / format (precede the chain walk) ---
   | 'UNSUPPORTED_FORMAT'
+  | 'EXPORT_PAGE_CONFLICT'
   | 'CHAIN_EMPTY'
   // --- per-record / per-org-schema hash chain ---
   | 'CHAIN_POSITION_GAP'
@@ -138,6 +140,17 @@ export type FailureCode =
   | 'CHECKPOINT_KEY_EXPIRED'
   | 'CHECKPOINT_ACCOUNTED_ONLY'
   | 'CHECKPOINT_ACCOUNTED_RUN_EXCEEDED'
+  | 'CHECKPOINT_COVERAGE_MISMATCH'
+  // --- the anchor bucket and the acknowledgements of lost history ---
+  | 'ANCHOR_CHAIN_CUT'
+  | 'ANCHOR_CHAIN_REWRITTEN'
+  | 'ANCHOR_FORK'
+  | 'REWIND_ACKNOWLEDGEMENT_INVALID'
+  // --- compliance attestation bodies ---
+  | 'CONTENT_BINDING_MALFORMED'
+  | 'CONTENT_HASH_MISMATCH'
+  | 'CONTENT_FIELD_DRIFT'
+  | 'CONTENT_ROW_UNSIGNED'
   // --- SCITT Receipts on a ?receipts=true export ---
   | 'RECEIPT_INVALID'
   // --- the batched signing cadence ---
@@ -183,6 +196,8 @@ export type FailureCode =
 const SUGGESTIONS: Record<FailureCode, string> = {
   UNSUPPORTED_FORMAT:
     'This verifier reads exportFormatVersion 2.0 / RFC8949-CDE canonicalization. Re-export the chain from a current AGLedger instance, or upgrade the verifier to match the producing Server.',
+  EXPORT_PAGE_CONFLICT:
+    'Two pages of one export walk carry different bytes under the same id: a vault key, a key statement, the window of a key (other than one closing), a batch head, a history seal, or an entry at one chain position. Each page is read from the same tables, so one of the pages was edited after the Server wrote it. Fetch the walk again from the first page and compare.',
   CHAIN_EMPTY:
     'No entries were present to verify. Confirm the record id / dump directory is correct and that the chain has not been truncated to zero rows.',
   CHAIN_POSITION_GAP:
@@ -253,6 +268,24 @@ const SUGGESTIONS: Record<FailureCode, string> = {
     'A chain has no entry in the dump, and its only checkpoints are ones a distrustedKeys entry accounts for. Nothing vouches for the chain and nothing explains its absence: a chain is never empty once written. Obtain the chain from a backup or replica and escalate to the operator (Server scan: accounted_checkpoint_only).',
   CHECKPOINT_ACCOUNTED_RUN_EXCEEDED:
     'More than 1000 checkpoints a distrustedKeys entry accounts for sit above the newest checkpoint that entry does not cover. A rotation writes a fresh checkpoint at the next tip, so a run this long is rows planted under the leaked key. Treat the chain as unanchored and escalate to the operator (Server scan: checkpoint_accounted_run_exceeded).',
+  CHECKPOINT_COVERAGE_MISMATCH:
+    'The coverage fields of exportMetadata.checkpointEvidence (coverage, lastEntryPosition, coveredThroughPosition, uncoveredFromPosition, uncoveredEntries) say something other than the entries the export carries and the checkpoint it embeds. The Server computes them from the chain it exported, so the block or the entries were edited after the export was written. Fetch the export again and verify the file exactly as served.',
+  ANCHOR_CHAIN_CUT:
+    'An anchor document whose checkpoint verifies under a published key, signed before the chain was read, names a chain position above the last entry the export or dump carries. Entries from the last one carried through that position are missing, and no acknowledgement of lost history that verifies covers them. Treat the chain as cut, ask the operator for the restore or deletion behind it, and compare with the Server\'s own anchor verification (POST /v1/admin/vault/anchors/verify and /reconcile).',
+  ANCHOR_CHAIN_REWRITTEN:
+    'An anchor document whose checkpoint verifies under a published key signs a chain tip at a position where the entry the export or dump carries has another payloadHash. The chain was written again at or below that position, and no acknowledgement of lost history that verifies covers it. Treat every entry at or below that position as rewritten and escalate to the operator.',
+  ANCHOR_FORK:
+    'Two anchor documents whose checkpoints verify under published keys sign different chain tips for the same chain position. A position is anchored once in the life of an install, so the position was anchored again over another history, and no acknowledgement of lost history that verifies covers it. Fetch every object version of that key from the bucket and escalate to the operator.',
+  REWIND_ACKNOWLEDGEMENT_INVALID:
+    'An acknowledgement of lost history the export lists (checkpointEvidence.acknowledgedRewinds) does not hold: its envelope does not decode as a signed RESTORE_EPOCH on the platform-ops chain, its signature does not verify under an anchored key inside that key\'s window at its signed iat, its row says something its envelope does not, or the unsigned coveredRanges copy differs from the signed coveredFindings. It covers nothing. The export lists the platform-ops rows the database holds, so such a row was written by something other than the Server\'s acknowledgement: verify a vault dump of the platform-ops chain and escalate to the operator.',
+  CONTENT_BINDING_MALFORMED:
+    'A COMPLIANCE_ATTESTATION or AI_IMPACT_ASSESSMENT entry signs a contentHash that is not sha256: then 64 lowercase hex characters, or an attestedAt that is not an RFC 3339 instant. The Server writes both in exactly those forms, so the entry was not written by it. Treat the entry as forged and escalate to the operator.',
+  CONTENT_HASH_MISMATCH:
+    'A compliance record body supplied for verification (the attestation object of GET /v1/records/{id}/compliance-records/{complianceRecordId}) does not hash, as SHA-256 over its RFC 8785 form, to the contentHash its COSE_Sign1 entry signs. The stored attestation was changed after the entry was signed, or the file is not the response as served. Fetch the compliance record again; if it still differs, the stored body was edited (Server check: content_hash_mismatch).',
+  CONTENT_FIELD_DRIFT:
+    'A field of a supplied compliance record (recordId, recordType, attestedBy or attestedAt) differs from the value its COSE_Sign1 entry signs. The stored row was edited after the entry was signed, or the file is not the response as served (Server checks: content_field_drift, content_row_record_mismatch).',
+  CONTENT_ROW_UNSIGNED:
+    'A supplied compliance record belongs to this record and no COMPLIANCE_ATTESTATION entry of its chain names it. The Server writes the row and its entry in one transaction, so the row was written without the entry, or the entry was removed (Server check: content_row_unsigned).',
   RECEIPT_INVALID:
     'A SCITT Receipt on a ?receipts=true export does not hold: it does not decode, its signature does not verify under the key its kid names, its inclusion proof does not reach the signed Merkle root from the entry\'s own COSE_Sign1 bytes, it names a leaf other than the entry\'s position or a tree larger than the chain, its key is not anchored, or only some entries carry one. The entry\'s chain checks still stand on their own; treat the Receipt as forged and fetch the export again with ?receipts=true.',
   BATCH_UNATTESTED:

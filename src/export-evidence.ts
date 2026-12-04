@@ -10,7 +10,8 @@
  * its key resolved through the same registry (and trust walk) as the entries.
  */
 import type { CheckApplicability, KeyRegistry, VerificationKey } from './chain.js';
-import { distrustAccounts, placeInKeyWindow, writtenWhileSigning } from './chain.js';
+import { distrustAccounts, writtenWhileSigning } from './chain.js';
+import { placeSignedIat, VAULT_CHECKPOINT_PREDICATE_TYPE } from './anchors.js';
 import { decodeSignedClaim, UNSIGNED_KID, uuidSubjectDigest } from './claim.js';
 import type { FailureCode } from './failures.js';
 import { decodeCoseSign1, extractKid, extractReceiptInclusionProof, sha256Hex, verifyCoseSign1, verifyReceipt } from './primitives.js';
@@ -64,8 +65,9 @@ interface EntryView {
 /**
  * Hold the chain to the checkpoint the export embeds. Mirrors the dump's
  * checkpoint walk: the entry at its position, its hash, its signed claim
- * against its row, then unsigned-after-signing, key resolution, signature and
- * key window.
+ * against its row (predicate type, position, count, range, tip, subject,
+ * kid), then unsigned-after-signing, key resolution, signature and the key
+ * window at the signed iat.
  */
 export function verifyExportCheckpoint(
   recordId: string,
@@ -126,7 +128,11 @@ export function verifyExportCheckpoint(
   const disagreement = claim === null
     ? 'cose_sign1 does not decode as a signed AGLedger claim'
     : firstDisagreement([
+        ['predicateType', claim.predicateType, VAULT_CHECKPOINT_PREDICATE_TYPE],
         ['position', claim.position, at],
+        ['count', claim.predicate['count'], at],
+        ['range.start', (claim.predicate['range'] as Record<string, unknown> | undefined)?.['start'], 1],
+        ['range.end', (claim.predicate['range'] as Record<string, unknown> | undefined)?.['end'], at],
         ['chain_tip_hash', claim.predicate['chain_tip_hash'], `sha256:${tip}`],
         ['subject digest', claim.subjectSha256, uuidSubjectDigest(recordId)],
         ['kid', claim.kid, cp.signingKeyId ?? UNSIGNED_KID],
@@ -152,7 +158,9 @@ export function verifyExportCheckpoint(
       ? fail(at, 'CHAIN_UNSUPPORTED_ALGORITHM', `${label}: this checkpoint's signature could NOT BE CHECKED: key ${key.keyId} commits to an algorithm this host cannot compute.`)
       : fail(at, 'CHECKPOINT_SIGNATURE_INVALID', `${label}: checkpoint COSE_Sign1 signature does not verify (${outcome})`);
   }
-  const placed = placeInKeyWindow(key, cp.createdAt, 'Checkpoint');
+  // Placed by the iat it signs, with the Server's clock-skew allowance at
+  // each edge: the row's createdAt is unsigned.
+  const placed = placeSignedIat(key, (claim as NonNullable<typeof claim>).iat, 'Checkpoint');
   switch (placed.placement) {
     case 'inside':
     case 'accounted':

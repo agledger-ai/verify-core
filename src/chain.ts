@@ -568,6 +568,19 @@ export interface VerifyChainOptions {
    * absent where the seal has no leaf for the chain.
    */
   historySealProofs?: ReadonlyMap<string, HistorySealProofInput | null>;
+  /**
+   * Walk the entries as a run of positions inside a longer chain rather than
+   * as the whole chain: the first entry is expected at `startPosition` and
+   * links to `previousHash`, the hash of the entry before it, which the
+   * artifact does not carry. Every entry is held to the same checks as on a
+   * whole chain; what lies below `startPosition` is not examined. A run that
+   * starts above position 1 with a null `previousHash` fails its first entry
+   * CHAIN_LINK_BROKEN. `openEnd` says the artifact does not establish the
+   * chain's tip, so a history seal whose sealed position lies above the last
+   * entry is not compared with an entry. Omitted, the chain starts at
+   * position 1 and its last entry is its tip.
+   */
+  slice?: { startPosition: number; previousHash: string | null; openEnd?: boolean };
 }
 
 /**
@@ -663,7 +676,13 @@ export function verifyChain(
   keys: KeyRegistry,
   options: VerifyChainOptions = {},
 ): ChainResult {
-  assertKnownOptions('verifyChain', options, ['requireKeyId', 'requireSuppliedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'signingSince', 'batchHeads', 'batchPendingSince', 'historySeals', 'historySealProofs'] satisfies ReadonlyArray<keyof VerifyChainOptions>);
+  assertKnownOptions('verifyChain', options, ['requireKeyId', 'requireSuppliedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'signingSince', 'batchHeads', 'batchPendingSince', 'historySeals', 'historySealProofs', 'slice'] satisfies ReadonlyArray<keyof VerifyChainOptions>);
+  const start = options.slice?.startPosition ?? 1;
+  if (!Number.isSafeInteger(start) || start < 1
+    || (options.slice !== undefined && options.slice.previousHash !== null && typeof options.slice.previousHash !== 'string')
+    || (options.slice?.openEnd !== undefined && typeof options.slice.openEnd !== 'boolean')) {
+    throw new TypeError(`slice must be { startPosition: a positive integer, previousHash: a string or null, openEnd?: a boolean } (got ${JSON.stringify(options.slice)}).`);
+  }
   const scopeId = entries[0]?.scopeId ?? '(empty)';
   const sorted = entries
     .map((entry, at) => ({ entry, at, key: positionKey(entry.chainPosition) }))
@@ -740,8 +759,13 @@ export function verifyChain(
     const known = sealLeaves.get(id);
     if (known) return known;
     let leaf = resolveHistorySealLeaf(seal, sealChainKey, options.historySealProofs?.get(id));
-    if (leaf.state === 'ok') {
-      const tip = sorted[leaf.chainPosition - 1];
+    // A sealed tip below a run that starts above position 1, or above the
+    // last entry of a run whose tip is not established, is outside the run:
+    // there is nothing here to compare it with, and the caller reads such a
+    // run as a slice of its chain.
+    const outside = leaf.state === 'ok' && (leaf.chainPosition < start || (options.slice?.openEnd === true && leaf.chainPosition - start >= sorted.length));
+    if (leaf.state === 'ok' && !outside) {
+      const tip = sorted[leaf.chainPosition - start];
       if (!tip) {
         leaf = { state: 'invalid', detail: `History seal ${seal.id} seals this chain at position ${leaf.chainPosition}, and the artifact carries ${sorted.length} entries: the sealed entry is not here to compare.` };
       } else if (tip.payloadHash !== leaf.entryHash) {
@@ -753,20 +777,22 @@ export function verifyChain(
   };
 
   const unbound = { payload: false, federation: false };
-  let previousHash: string | null = null;
+  let previousHash: string | null = options.slice?.previousHash ?? null;
   for (let i = 0; i < sorted.length; i++) {
     const entry = sorted[i];
-    const expectedPosition = i + 1;
-    let result = verifyEntry(
-      entry,
-      expectedPosition,
-      previousHash,
-      keys,
-      options,
-      optionalChecks,
-      mustSign,
-      batchContext,
-    );
+    const expectedPosition = start + i;
+    let result = i === 0 && start > 1 && previousHash === null
+      ? fail(scopeId, start, 'CHAIN_LINK_BROKEN', `The run starts at position ${start} and its first entry names no previous entry: only position 1 links to nothing.`)
+      : verifyEntry(
+        entry,
+        expectedPosition,
+        previousHash,
+        keys,
+        options,
+        optionalChecks,
+        mustSign,
+        batchContext,
+      );
     // As the Server's walk does: any earlier row naming a key, whatever its own
     // verdict, means this chain was already being signed.
     if (entry.signingKeyId !== null) mustSign.signedBefore = true;

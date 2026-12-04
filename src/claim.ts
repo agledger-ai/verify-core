@@ -32,10 +32,14 @@ export interface SignedClaim {
   kid: string;
   /** The signed CWT `iss` (claim 1): the issuer the Server signed under. */
   iss: string;
+  /** The signed CWT `sub` (claim 2): the chain key the envelope is about. */
+  sub: string;
   /** The signed CWT `iat` (claim 6), whole seconds. */
   iat: number;
   /** `subject[0].digest.sha256`, lowercase hex, or undefined when absent. */
   subjectSha256: string | undefined;
+  /** The in-toto Statement's `predicateType`. */
+  predicateType: string;
   predicate: Record<string, unknown>;
 }
 
@@ -57,7 +61,8 @@ export function decodeSignedClaim(coseSign1: Uint8Array): SignedClaim | null {
     if (!(kid instanceof Uint8Array)) return null;
     const iat: unknown = cwt.get(CWT_LABEL_IAT);
     const iss: unknown = cwt.get(CWT_LABEL_ISS);
-    if (typeof iss !== 'string' || typeof cwt.get(CWT_LABEL_SUB) !== 'string') return null;
+    const sub: unknown = cwt.get(CWT_LABEL_SUB);
+    if (typeof iss !== 'string' || typeof sub !== 'string') return null;
     if (typeof iat !== 'number' && typeof iat !== 'bigint') return null;
     const position: unknown = chain.get(CHAIN_SUBLABEL_POSITION);
     if (typeof position !== 'number' && typeof position !== 'bigint') return null;
@@ -79,8 +84,10 @@ export function decodeSignedClaim(coseSign1: Uint8Array): SignedClaim | null {
       previousHash: prev === null ? null : hex(prev),
       kid: hex(kid),
       iss,
+      sub,
       iat: typeof iat === 'bigint' ? Number(iat) : iat,
       subjectSha256: digest instanceof Uint8Array ? hex(digest) : undefined,
+      predicateType,
       predicate: predicate !== null && typeof predicate === 'object' && !Array.isArray(predicate)
         ? (predicate as Record<string, unknown>)
         : {},

@@ -136,9 +136,11 @@ cannot turn a check off without a word.
   (Server 4.0.0 or later):
   the entry at its position must exist (else `CHECKPOINT_ROW_MISSING`) and
   carry its tip hash (else `CHECKPOINT_HASH_MISMATCH`); its signed claim must
-  name that position, tip, record and key (else `CHECKPOINT_CLAIM_MISMATCH`);
+  be a vault checkpoint naming that position (as `count` and as `range` 1 to
+  the position), tip, record and key (else `CHECKPOINT_CLAIM_MISMATCH`);
   and its signature must verify under a key resolved and anchored the same way
-  as the entries' keys, inside that key's window (`CHECKPOINT_SIGNATURE_INVALID`,
+  as the entries' keys, with the `iat` it signs inside that key's window, give
+  or take 300 seconds at each edge (`CHECKPOINT_SIGNATURE_INVALID`,
   `CHECKPOINT_KEY_UNANCHORED`, `CHECKPOINT_KEY_NOT_YET_ACTIVE`,
   `CHECKPOINT_KEY_EXPIRED`). Unlike the counts above, the checkpoint is
   signed, so a cut below it shows whatever the metadata says.
@@ -150,6 +152,34 @@ cannot turn a check off without a word.
   entry's own `coseSign1` bytes at leaf `chainPosition - 1` of a tree no larger
   than the chain. A Receipt that does not, or one missing from some entries
   only, fails `RECEIPT_INVALID`. `result.receipts` counts them.
+- **The coverage the checkpoint block states**: `lastEntryPosition`,
+  `coveredThroughPosition`, `coverage`, `uncoveredFromPosition` and
+  `uncoveredEntries` in `exportMetadata.checkpointEvidence` must be the values
+  the entries and the embedded checkpoint give, or the export fails
+  `CHECKPOINT_COVERAGE_MISMATCH`; a `lastEntryPosition` above the last entry
+  carried fails `CHAIN_POSITION_GAP`. `result.checkpointCoverage` lists the
+  fields held.
+- **Acknowledgements of lost history** (`checkpointEvidence.acknowledgedRewinds`):
+  see [The anchor bucket](#the-anchor-bucket).
+- **Anchor documents**, when you pass `anchorDocuments`: see
+  [The anchor bucket](#the-anchor-bucket).
+- **Compliance attestations**: a `COMPLIANCE_ATTESTATION` or
+  `AI_IMPACT_ASSESSMENT` entry that signs `contentHash` or `attestedAt` must
+  sign them in the Server's forms (`sha256:` and 64 lowercase hex characters;
+  an RFC 3339 instant), or fails `CONTENT_BINDING_MALFORMED`. Pass the
+  responses of `GET /v1/records/{id}/compliance-records/{complianceRecordId}`
+  as `complianceRecords` (one, an array, or the list body `{ data: [...] }`)
+  and each is bound by its `id` to the entry that names it: its `attestation`
+  must hash, as SHA-256 over its RFC 8785 form, to the signed `contentHash`
+  (else `CONTENT_HASH_MISMATCH`), and its `recordId`, `recordType`,
+  `attestedBy` and `attestedAt` must be the signed values (else
+  `CONTENT_FIELD_DRIFT`). A supplied record of this record that no entry names
+  fails `CONTENT_ROW_UNSIGNED`; one of another record is listed in
+  `result.attestations.otherRecords`. `optionalChecks.attestation_bodies` says
+  whether a body was held. Each entry's `serverContentBinding` in
+  `result.attestations.entries` is the export's `integrity.contentBinding`:
+  the Server's own answer, unsigned, reported beside the verdict and kept out
+  of it.
 - **Batched entries**, on an export from a Server on the batched signing
   cadence: an entry with the batch marker in its protected header is verified
   through `integrity.batch` and the head it names in
@@ -679,16 +709,142 @@ stands. `buildFederationKeyRegistry` throws `FederationKeyHistoryError` (a
 for a hub is a key its history admits, which is also what a pin reads when the
 statement admitting it does not verify. Trusted keys are listed newest first.
 
+## The anchor bucket
+
+A Server with anchoring on writes each checkpoint to its anchor bucket as a
+JSON document at `vault-anchors/<instanceId>/<chainKey>/<chainPosition>.json`,
+once per position for the life of the install. Read them from the bucket (or a
+copy of it) and pass them to `verifyAuditExport` as `anchorDocuments`, each as
+`{ source, document, objectKey? }` with `document` the parsed JSON and
+`objectKey` the key it was stored under. `compareCheckpointAnchors(documents,
+chain, keys, acknowledgements)` runs the same comparison on a chain you hold
+some other way.
+
+Only the signed `coseSign1` inside a document is evidence. A document is
+compared when that envelope decodes as a vault checkpoint of this chain and
+verifies under one of the export's keys, resolved and anchored like the
+entries' keys, with its signed `iat` inside the key's window (300 seconds of
+skew at each edge). Each compared document reads:
+
+- `agree`: its signed tip is the `payloadHash` of the entry at its position
+  (`how: 'same_bytes'` when it carries the very envelope the export embeds).
+- `disagree`, which fails the verdict: `ANCHOR_CHAIN_CUT` when its position is
+  above the last entry, `ANCHOR_CHAIN_REWRITTEN` when the entry there has
+  another `payloadHash`, `ANCHOR_FORK` when two compared documents sign
+  different tips for one position.
+- `accounted`: a disagreement an acknowledgement of lost history covers. The
+  acknowledgement is a RESTORE_EPOCH entry on the platform-ops chain, written
+  by `POST /v1/admin/vault/rewind/acknowledge`, that verifies under an anchored
+  key inside its window and lists `{ recordId: <chainKey>, lo, hi }` in its
+  signed `coveredFindings` with `lo < position <= hi` and `lo` at or below the
+  last entry, and that was signed after the anchor. An export lists the ones
+  naming its chain in `checkpointEvidence.acknowledgedRewinds`; each is
+  verified from its own envelope and its unsigned `coveredRanges` held to the
+  signed findings (else `REWIND_ACKNOWLEDGEMENT_INVALID`).
+  `result.acknowledgedRewinds.linkChecked` is false: an acknowledgement's link
+  in the platform-ops chain is established by a dump of that chain, which
+  `@agledger/verify` checks.
+- `not_comparable`, with a `reason`, for everything else: a file that is no
+  version 2 anchor document, a SCITT tree-head anchor, a checkpoint of another
+  chain, one that is unsigned, under an unknown, unanchored or distrusted key,
+  whose signature fails, or outside its key's window. These are evidence of
+  nothing and leave the verdict as it was. So is an anchor signed after
+  `checkpointEvidence.anchorsJudgedThroughIat` (`signed_after_read`), which may
+  cover entries written since the export was read.
+
+An anchor whose signature this host refuses to compute (an Ed25519 key on a
+FIPS-locked host) reads `not_comparable` with `reason: 'unsupported_algorithm'`
+and `ifVerified` naming what it would show, and the result reads
+`unverifiable`: such an anchor is evidence neither way. A cut shown by an
+anchor this host verified still fails.
+
+Each document's unsigned fields (`recordId`, `chainPosition`, `payloadHash`,
+`signingKeyId`) that differ from its signed claim are listed in its
+`unsignedDisagreements`. `result.anchors.embeddedCheckpoint` says whether a
+supplied document holds the checkpoint the export embeds, beside
+`checkpointEvidence.anchor.objectKey`, the Server's hint of where it lies. A
+plain sync of the bucket copies the current version of each key; supply every
+object version of a key to see a fork.
+
 ## Cross-record exports
 
 `verifyAuditExport` reads one record's audit export
-(`GET /v1/records/{id}/audit-export`). A page of
-`GET /v1/audit-vault/export` or `GET /v1/audit-vault/schema-chain/export`
-holds part of each chain it touches, and handing one to `verifyAuditExport`
-throws a `TypeError` that says which export it is. `auditVaultExportKind(doc)`
-answers `'bulk'`, `'schema-chain'` or `null` ahead of the call. Verify a record
-with its audit export, and every chain at once, the schema-registry chains
-included, with a dump directory and `@agledger/verify`.
+(`GET /v1/records/{id}/audit-export`). The two exports that span chains are
+read by their own functions, and handing a page of either to
+`verifyAuditExport` throws a `TypeError` naming the one to call.
+`auditVaultExportKind(doc)` answers `'bulk'`, `'schema-chain'` or `null`.
+
+Both are paged, and the unit they verify is the walk: every page from the
+first to the one whose `nextCursor` is null, in order. Give the pages as
+parsed JSON, as the text of each page (JSON, or NDJSON with `?format=ndjson`),
+or as one NDJSON text holding them all. The Server ends a page's last line with no
+newline, so join page texts with one.
+
+```ts
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { verifyBulkExport, verifySchemaChainExport } from '@agledger/verify-core';
+
+// Each page saved as its own file (page-01.json, page-02.json, ... or .ndjson), named in walk order.
+const walkIn = (dir: string) => readdirSync(dir).sort().map((f) => readFileSync(join(dir, f), 'utf8'));
+const pin = 'sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e';
+
+const bulk = verifyBulkExport(walkIn('bulk-walk'), {
+  trustAnchors: [pin],
+  exportDate: '2026-12-04T17:26:00Z', // when the last page was read
+});
+console.log(bulk.verdict); // the worst chain's verdict, or null on a walk that holds no entry
+console.log(bulk.walk);    // { pages, entries, complete, incomplete: [...reasons], notes }
+for (const chain of bulk.chains) {
+  console.log(chain.chainKey, chain.extent, chain.result.verdict, chain.sliceReason ?? '');
+}
+
+const schema = verifySchemaChainExport(walkIn('schema-walk'), { trustAnchors: [pin] });
+console.log(schema.orgId, schema.checkpointKey); // the org the entries sign (null: the Server-wide chain), and the chain id
+```
+
+`verifyBulkExport` groups the rows by `recordId`, puts each group in chain
+order, and verifies it as `verifyAuditExport` verifies a record export of
+those entries: keys and their trust walk, signatures, links, batch proofs,
+the payload against the signed predicate (with `on_behalf_of` and
+`traceparent`), and the signed record id. The key material of every page is
+merged; a key, window, key statement, batch head or entry that differs
+between pages fails `EXPORT_PAGE_CONFLICT`. Each chain's `result` is a full
+`VerifyExportResult`.
+
+A chain the walk holds from position 1, in a walk read to its end, is
+`whole` and gets that verdict. A chain is a `slice` when the walk holds it
+from a later position (a `from` filter, or a walk begun past its first
+page), when the walk does not reach its end (`walk.incomplete` says why: a
+last page with a `nextCursor`, a held-back page, pages out of order or from
+another query), or when the query's `to` bound, which the walk's cursors
+carry, ends every chain at an instant. A slice's entries and the links
+between them are verified, and its verdict reads at best `unanchored`. A
+missing position inside a chain fails `CHAIN_POSITION_GAP`.
+
+Bulk pages state no read time. A batched entry the walk carries with no
+inclusion proof is read as waiting for its batch head when it was written
+within 300 seconds before `exportDate`. With no `exportDate`, every such
+entry fails `BATCH_UNATTESTED`, and `readTime.undated` lists them with the
+sentence saying that a read time resolves them. `expectedEntryCount` holds one
+chain's length, so `verifyBulkExport` refuses it.
+
+`verifySchemaChainExport` verifies the schema-registry chain the same way,
+filed under `checkpointKey` (the uuid derived from the org id). It also
+holds each entry to being a schema-registry entry of that org: no record id,
+a SCHEMA_REGISTERED, SCHEMA_IMPORTED or SCHEMA_DIGEST_MISMATCH entry type
+whose outcome the entry signs, the schema-event predicate and its subject,
+and the `org_id` it signs equal to `chainMetadata.orgId`. A stated
+`checkpointKey` that is not the derived one fails the walk. A walk read from
+position 1 to its end is held to the first page's `total`, `expectedEntries`
+and `checkpointEvidence`, taken whole from that page. A walk that starts
+above position 1 or stops early is a slice. The read time defaults to the
+latest `checkpointEvidence.evidenceReadAt` the pages state.
+
+The Server's own fields (`chainMetadata.hashChainValid` on a bulk page,
+`chainIntegrity` and its reason on a schema page) are reported under
+`serverStatement` and take no part in the verdict. A walk that holds no entry
+has `verdict: null` and `empty: true`: nothing was verified.
 
 ## Verifying on a FIPS-locked host
 

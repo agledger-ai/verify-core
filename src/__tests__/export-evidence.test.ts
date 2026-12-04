@@ -148,10 +148,19 @@ describe('checkpointEvidence', () => {
     expect(verifyAuditExport(exp).brokenAt?.code).toBe('CHECKPOINT_CLAIM_MISMATCH');
   });
 
-  it('fails CHECKPOINT_KEY_NOT_YET_ACTIVE when the checkpoint predates its key', () => {
+  it('places the checkpoint by its signed iat: an edited createdAt moves nothing, and a key activated after it fails CHECKPOINT_KEY_NOT_YET_ACTIVE', () => {
     const exp = withCheckpoint();
     checkpointOf(exp).createdAt = '2020-01-01T00:00:00.000Z';
-    expect(verifyAuditExport(exp).brokenAt?.code).toBe('CHECKPOINT_KEY_NOT_YET_ACTIVE');
+    expect(verifyAuditExport(exp).brokenAt).toBeUndefined();
+
+    const cp = checkpointOf(exp);
+    const real = exp.exportMetadata.signingPublicKeys?.[cp.signingKeyId as string] as string;
+    const iat = 1796285505; // the iat the fixture checkpoint signs
+    const keyed = (activatedAt: string) => new Map<string, VerificationKey>([[cp.signingKeyId as string, { keyId: cp.signingKeyId as string, spkiBase64: real, source: 'embedded', activatedAt }]]);
+    const entryView = exp.entries.map((e) => ({ chainPosition: e.chainPosition as number, payloadHash: e.integrity.payloadHash }));
+    const at = (s: number) => new Date(s * 1000).toISOString();
+    expect(verifyExportCheckpoint(RECORD, exp.exportMetadata.checkpointEvidence, entryView, keyed(at(iat + 300)), null).report.state).toBe('verified');
+    expect(verifyExportCheckpoint(RECORD, exp.exportMetadata.checkpointEvidence, entryView, keyed(at(iat + 301)), null).finding?.code).toBe('CHECKPOINT_KEY_NOT_YET_ACTIVE');
   });
 
   it('fails CHECKPOINT_KEY_UNANCHORED on a key the walk does not anchor', () => {

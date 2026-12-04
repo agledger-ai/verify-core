@@ -1,0 +1,570 @@
+/**
+ * The pages of a cross-record export walk, read and held to each other: the
+ * bulk export (`GET /v1/audit-vault/export`) and the schema-chain export
+ * (`GET /v1/audit-vault/schema-chain/export`). Both are paged, both come as a
+ * JSON document or as NDJSON (a `kind: 'metadata'` line, then one
+ * `kind: 'entry'` line per entry), and both carry the same flat entry rows
+ * and the same key material on every page.
+ *
+ * This module turns the input into pages, merges what every page carries
+ * (keys, key statements, batch heads, history seals) into one set, reporting
+ * bytes that differ under one id as EXPORT_PAGE_CONFLICT, and turns each
+ * chain's rows into the record-export document `verifyAuditExport` reads.
+ * The two readers (`bulk-export.ts`, `schema-chain-export.ts`) hold the walk
+ * to its own rules and judge the chains.
+ */
+import type { AuditExportEntryInput, RecordAuditExportInput, SigningKeyWindow, VerifyExportOptions, VerifyExportResult } from './audit-export.js';
+import { auditVaultExportKind } from './audit-export.js';
+import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
+import type { CheckpointEvidenceInput } from './export-evidence.js';
+import type { FailureCode } from './failures.js';
+import { rfc3339Ms } from './instant.js';
+import type { KeyTrustReport, PublishedKeyStatement, Verdict } from './key-statements.js';
+import { deepEqual, runtimeBelowFloor, type RuntimeBelowFloor, type Uncomputable } from './primitives.js';
+
+/** One entry row of a bulk or schema-chain export page (`data[]`, or an NDJSON `kind: 'entry'` line). */
+export interface ExportPageRow {
+  /** The vault row id (UUIDv7). The bulk export is ordered by it. */
+  id?: string;
+  /** The record whose chain the entry is on; null on a schema-chain entry. */
+  recordId?: string | null;
+  entryType?: string;
+  /** Unsigned display projection. */
+  humanReadableLabel?: string;
+  /** The entry's readable payload, with `on_behalf_of` and `traceparent` restored from the signed envelope. */
+  payload?: Record<string, unknown>;
+  payloadHash?: string;
+  previousHash?: string | null;
+  chainPosition?: number;
+  /** Base64 canonical COSE_Sign1 envelope. */
+  coseSign1?: string;
+  signingKeyId?: string | null;
+  actorId?: string | null;
+  actorRole?: string | null;
+  actorOwnerId?: string | null;
+  /** Unsigned display projection. */
+  actorDisplayName?: string | null;
+  /** Unsigned display projection. */
+  actorOwnerType?: string | null;
+  actorOidcIss?: string | null;
+  actorOidcSub?: string | null;
+  actorOidcSynthesized?: boolean | null;
+  /** The Server's own decode result. Never read as one. */
+  coseSign1Decoded?: boolean;
+  /** The entry's batch inclusion proof, on the batched signing cadence. */
+  batch?: { batchId: string; leafIndex: number; treeSize: number; auditPath: string[] } | null;
+  createdAt?: string;
+}
+
+/** The `exportMetadata` of a bulk or schema-chain page (on NDJSON, the metadata line's own fields). */
+export interface ExportPageMetadata {
+  exportFormatVersion?: string;
+  canonicalization?: string;
+  signingPublicKey?: string | null;
+  signingPublicKeys?: Record<string, string>;
+  signingKeyWindows?: Record<string, SigningKeyWindow>;
+  signingKeyStatements?: Record<string, PublishedKeyStatement[]>;
+  anchoredFrom?: string | null;
+  /** The batch heads this page's proofs name. */
+  batchHeads?: Array<{ id: string; signingKeyId: string; coseSign1: string; createdAt: string }>;
+  /** On a schema-chain page: every history seal, each with this chain's proof. */
+  historySeals?: RecordAuditExportInput['exportMetadata']['historySeals'];
+}
+
+/** One page of `GET /v1/audit-vault/export`, as JSON. An NDJSON page is read into this shape (it carries no `hasMore`). */
+export interface BulkExportPage {
+  data: ExportPageRow[];
+  exportMetadata: ExportPageMetadata;
+  /** About this page only. `hashChainValid` is the Server's own check of adjacent rows, never read as a verdict. */
+  chainMetadata: { firstPosition: number | null; lastPosition: number | null; hashChainValid?: boolean };
+  verificationGuide?: { unsignedFields?: string[] };
+  hasMore?: boolean;
+  nextCursor: string | null;
+  /** True when entries above the Server's visibility ceiling were not yet readable. */
+  heldBack?: boolean;
+  holdbackSeconds?: number;
+  retryAfterSeconds?: number | null;
+}
+
+/** One page of `GET /v1/audit-vault/schema-chain/export`, as JSON. An NDJSON page is read into this shape. */
+export interface SchemaChainExportPage {
+  data: ExportPageRow[];
+  exportMetadata: ExportPageMetadata;
+  chainMetadata: {
+    chain: 'schema';
+    /** The org whose chain this is; null for the Server-wide chain. Unsigned: held to the org id each entry signs. */
+    orgId: string | null;
+    /** The uuid the chain's checkpoints and batch leaves are filed under, derived from `orgId`. */
+    checkpointKey: string;
+    firstPosition: number | null;
+    lastPosition: number | null;
+    /** The chain's length as this page read it. */
+    totalEntries?: number;
+    /** Position of the chain's latest signed checkpoint, or null. */
+    expectedEntries?: number | null;
+    checkpointEvidence?: CheckpointEvidenceInput | null;
+    /** The Server's own verdict on the whole chain, on the first page; never read as one. */
+    chainIntegrity?: boolean | null;
+    chainIntegrityReason?: string | null;
+    brokenAtPosition?: number | null;
+  };
+  verificationGuide?: { unsignedFields?: string[] };
+  /** The chain's length when the walk began, carried page to page. */
+  total?: number;
+  hasMore?: boolean;
+  nextCursor: string | null;
+}
+
+/**
+ * A walk as a caller holds it: its pages in order, each a parsed JSON page or
+ * the NDJSON text of one or more pages; or one page; or the NDJSON text of a
+ * whole walk.
+ */
+export type ExportWalkInput<P> = P | string | ReadonlyArray<P | string>;
+
+/** A finding on the pages themselves rather than on one chain. `page` is 1-based; 0 when it concerns no single page. */
+export interface ExportWalkFinding {
+  code: FailureCode;
+  page: number;
+  detail: string;
+}
+
+/** Whether the pages are one walk, read to its end. */
+export interface ExportWalkReport {
+  pages: number;
+  /** Entries the walk holds, duplicates removed. */
+  entries: number;
+  /** The pages are one walk from its first page to one that ends it. */
+  complete: boolean;
+  /** Each reason the walk is not established as complete. Empty when `complete`. */
+  incomplete: string[];
+  /** What was not checked about the walk, and why. */
+  notes: string[];
+}
+
+/** How batched entries with no inclusion proof were dated. */
+export interface ExportReadTime {
+  /** The instant the walk's read was taken as, or null when none was given or carried. */
+  exportDate: string | null;
+  /** `option`: the caller's `exportDate`. `pages`: the latest read time the pages state. */
+  source: 'option' | 'pages' | null;
+  /** Batched entries with no proof that failed BATCH_UNATTESTED because nothing dated the read. */
+  undated: Array<{ chainKey: string; position: number }>;
+  /** What resolves `undated`, when it is not empty. */
+  detail: string | null;
+}
+
+/** One chain the walk holds, and its verdict. */
+export interface ExportChainResult {
+  /** The record id the chain is filed under (bulk), or the schema chain's checkpoint key. */
+  chainKey: string;
+  chain: 'record' | 'platform-ops' | 'schema';
+  /** Lowest and highest chain position the walk holds for it. */
+  firstPosition: number;
+  lastPosition: number;
+  /** `whole`: from position 1, in a walk read to its end. `slice`: a run of positions inside a chain whose start or tip the walk does not establish. */
+  extent: 'whole' | 'slice';
+  /** Why the chain is read as a slice. */
+  sliceReason?: string;
+  /**
+   * The verification, as `verifyAuditExport` reads a record export of these
+   * entries. On a slice, a verdict that would read `trusted` reads
+   * `unanchored`: the run is not held to the chain's first entry or its tip.
+   */
+  result: VerifyExportResult;
+}
+
+/** What `verifyBulkExport` and `verifySchemaChainExport` share. */
+export interface ExportWalkResultBase {
+  /**
+   * The worst chain verdict (`failed`, then `unverifiable`, then
+   * `unanchored`, then `trusted`), or `failed` on a finding on the pages.
+   * Null when the walk holds no entry: nothing was verified.
+   */
+  verdict: Verdict | null;
+  /** The walk holds no entry. */
+  empty: boolean;
+  /** Every chain valid and no finding on the pages. False on an empty walk. */
+  valid: boolean;
+  totalEntries: number;
+  verifiedEntries: number;
+  walk: ExportWalkReport;
+  chains: ExportChainResult[];
+  /** Findings on the pages themselves (EXPORT_PAGE_CONFLICT and the like). */
+  findings: ExportWalkFinding[];
+  /** The first failure: a finding on the pages, else the first failed chain's `brokenAt`. */
+  brokenAt?: { chainKey: string | null; position: number; code: FailureCode; detail?: string };
+  /**
+   * The key-anchoring report of the chain that set the verdict (of a chain
+   * whose signatures the walk anchored, when that chain verified none of its
+   * own), or null on an empty walk.
+   */
+  keyTrust: KeyTrustReport | null;
+  /** The checks that could not be computed, over the whole walk. */
+  uncomputable: Uncomputable;
+  readTime: ExportReadTime;
+  /** Per-entry fields the pages describe as unsigned display projections. */
+  unsignedProjectionFields: string[];
+  /** Present only when the running Node.js is older than `NODE_FLOOR`; see `VerifyExportResult.runtime`. */
+  runtime?: RuntimeBelowFloor;
+}
+
+/** One page as read, with where it came from. */
+export interface ReadPage<P> {
+  page: P;
+  format: 'json' | 'ndjson';
+}
+
+const PAGE_LEVEL_KEYS = new Set(['kind', 'chainMetadata', 'verificationGuide', 'nextCursor', 'heldBack', 'holdbackSeconds', 'retryAfterSeconds', 'hasMore', 'total', 'bulkExport', 'bulkExports']);
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** One NDJSON page: its metadata line and the entry lines after it, in the JSON page's shape. */
+function pageFromNdjson(metadata: Record<string, unknown>, rows: Array<Record<string, unknown>>): Record<string, unknown> {
+  const page: Record<string, unknown> = {};
+  const exportMetadata: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(metadata)) {
+    if (key === 'kind') continue;
+    if (PAGE_LEVEL_KEYS.has(key)) page[key] = value;
+    else exportMetadata[key] = value;
+  }
+  page['exportMetadata'] = exportMetadata;
+  page['data'] = rows.map(({ kind: _kind, ...row }) => row);
+  return page;
+}
+
+/** The pages in NDJSON text: each `kind: 'metadata'` line opens one, and the entry lines after it are its rows. */
+function ndjsonPages(text: string, fn: string): Array<Record<string, unknown>> {
+  const pages: Array<Record<string, unknown>> = [];
+  let metadata: Record<string, unknown> | null = null;
+  let rows: Array<Record<string, unknown>> = [];
+  const lines = text.split(/\r?\n/);
+  lines.forEach((line, i) => {
+    if (line.trim() === '') return;
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch (err) {
+      throw new TypeError(`${fn}: NDJSON line ${i + 1} is not JSON (${(err as Error).message}).`, { cause: err });
+    }
+    if (!isRecord(value) || (value['kind'] !== 'metadata' && value['kind'] !== 'entry')) {
+      throw new TypeError(`${fn}: NDJSON line ${i + 1} is neither a kind:"metadata" line nor a kind:"entry" line.`);
+    }
+    if (value['kind'] === 'metadata') {
+      if (metadata !== null) pages.push(pageFromNdjson(metadata, rows));
+      metadata = value;
+      rows = [];
+    } else {
+      if (metadata === null) throw new TypeError(`${fn}: NDJSON line ${i + 1} is an entry before any kind:"metadata" line; each page starts with its metadata line.`);
+      rows.push(value);
+    }
+  });
+  if (metadata !== null) pages.push(pageFromNdjson(metadata, rows));
+  return pages;
+}
+
+/** The pages one string holds: a JSON page, a JSON array of pages, or NDJSON. */
+function pagesOfText(text: string, fn: string): Array<ReadPage<Record<string, unknown>>> {
+  let whole: unknown;
+  try {
+    whole = JSON.parse(text);
+  } catch {
+    whole = undefined;
+  }
+  if (Array.isArray(whole)) return whole.map((p) => ({ page: p as Record<string, unknown>, format: 'json' as const }));
+  if (isRecord(whole) && whole['kind'] !== 'metadata') return [{ page: whole, format: 'json' }];
+  return ndjsonPages(text, fn).map((page) => ({ page, format: 'ndjson' as const }));
+}
+
+/**
+ * The input as pages, each checked to be a page of `kind`. Throws
+ * `TypeError` on anything that is not one: a malformed NDJSON line, a page
+ * without `data`, `exportMetadata` or `chainMetadata`, or a page of the
+ * other export.
+ */
+export function readPages<P>(input: unknown, kind: 'bulk' | 'schema-chain', fn: string): Array<ReadPage<P>> {
+  const parts: unknown[] = Array.isArray(input) ? input : [input];
+  const pages: Array<ReadPage<Record<string, unknown>>> = [];
+  for (const part of parts) {
+    if (typeof part === 'string') pages.push(...pagesOfText(part, fn));
+    else pages.push({ page: part as Record<string, unknown>, format: 'json' });
+  }
+  const other = kind === 'bulk' ? 'verifySchemaChainExport' : 'verifyBulkExport';
+  pages.forEach(({ page }, i) => {
+    const what = `${fn}: page ${i + 1}`;
+    if (!isRecord(page) || !Array.isArray(page['data']) || !isRecord(page['exportMetadata']) || !isRecord(page['chainMetadata'])) {
+      throw new TypeError(`${what} is not an export page: { data: [...], exportMetadata: {...}, chainMetadata: {...}, nextCursor }, or its NDJSON form.`);
+    }
+    const found = auditVaultExportKind(page);
+    if (found !== kind) {
+      throw new TypeError(found === null
+        ? `${what} is not a page of ${kind === 'bulk' ? 'GET /v1/audit-vault/export' : 'GET /v1/audit-vault/schema-chain/export'}.`
+        : `${what} is a page of ${found === 'bulk' ? 'GET /v1/audit-vault/export' : 'GET /v1/audit-vault/schema-chain/export'}; ${other} reads it.`);
+    }
+    page['data'].forEach((row, j) => {
+      if (!isRecord(row)) throw new TypeError(`${what}: data[${j}] is not an object.`);
+    });
+  });
+  return pages as unknown as Array<ReadPage<P>>;
+}
+
+/** Throw `TypeError` on an `exportDate` that is not a strict RFC 3339 instant. */
+export function assertExportDate(fn: string, value: unknown): void {
+  if (value === undefined) return;
+  if (typeof value !== 'string' || Number.isNaN(rfc3339Ms(value))) {
+    throw new TypeError(`${fn}: exportDate must be an RFC 3339 instant such as 2026-12-04T10:00:00Z (got ${JSON.stringify(value)}).`);
+  }
+}
+
+/** The key material every page carries, merged across the walk, and what disagreed. */
+export interface MergedMetadata {
+  meta: Omit<RecordAuditExportInput['exportMetadata'], 'recordId'>;
+  findings: ExportWalkFinding[];
+  unsignedFields: string[];
+}
+
+/**
+ * Merge the key material of every page. A key, a key statement, a batch head
+ * or a history seal that two pages carry under one id with different bytes is
+ * EXPORT_PAGE_CONFLICT, and the first page's stands. A key's window may close
+ * during a walk (a retirement, or a distrust instant added), so a later page's
+ * window wins where it only adds those; any other difference is a conflict.
+ * New keys and statements on later pages are added. `anchoredFrom` is the last
+ * page's: the Server's own key, which can change during a walk.
+ */
+export function mergePageMetadata(pages: ReadonlyArray<{ exportMetadata: ExportPageMetadata; verificationGuide?: { unsignedFields?: string[] } }>): MergedMetadata {
+  const findings: ExportWalkFinding[] = [];
+  const keys: Record<string, string> = {};
+  const windows: Record<string, SigningKeyWindow> = {};
+  const statements: Record<string, PublishedKeyStatement[]> = {};
+  const statementPage = new Map<string, number>();
+  const heads = new Map<string, { head: NonNullable<ExportPageMetadata['batchHeads']>[number]; page: number }>();
+  const seals = new Map<string, { seal: Record<string, unknown>; page: number }>();
+  const unsigned = new Set<string>();
+  let anchoredFrom: string | null | undefined;
+  let format: { exportFormatVersion?: string; canonicalization?: string } | null = null;
+  pages.forEach((p, i) => {
+    const n = i + 1;
+    const m: ExportPageMetadata = p.exportMetadata;
+    // The walk is read in the first page's format, or in the first other
+    // format a later page states, so a page this verifier does not read
+    // fails UNSUPPORTED_FORMAT by name.
+    const supported = (f: { exportFormatVersion?: string; canonicalization?: string }): boolean =>
+      f.exportFormatVersion === '2.0' && f.canonicalization === 'RFC8949-CDE';
+    if (format === null || (supported(format) && !supported(m))) {
+      format = { exportFormatVersion: m.exportFormatVersion, canonicalization: m.canonicalization };
+    }
+    for (const [keyId, spki] of Object.entries(isRecord(m.signingPublicKeys) ? m.signingPublicKeys : {})) {
+      if (keys[keyId] === undefined) keys[keyId] = spki;
+      else if (keys[keyId] !== spki) findings.push({ code: 'EXPORT_PAGE_CONFLICT', page: n, detail: `Page ${n} publishes key ${keyId} as different bytes than an earlier page.` });
+    }
+    for (const [keyId, window] of Object.entries(isRecord(m.signingKeyWindows) ? m.signingKeyWindows : {})) {
+      const known = windows[keyId];
+      if (known === undefined || !isRecord(window)) {
+        if (known === undefined) windows[keyId] = window;
+        continue;
+      }
+      const closes = known.activatedAt === window.activatedAt
+        && (known.retiredAt === window.retiredAt || known.retiredAt === null)
+        && (known.distrustedFrom === window.distrustedFrom || known.distrustedFrom === undefined);
+      if (closes) windows[keyId] = window;
+      else findings.push({ code: 'EXPORT_PAGE_CONFLICT', page: n, detail: `Page ${n} gives key ${keyId} the window ${JSON.stringify(window)}, and an earlier page ${JSON.stringify(known)}: a window only closes during a walk.` });
+    }
+    for (const [keyId, list] of Object.entries(isRecord(m.signingKeyStatements) ? m.signingKeyStatements : {})) {
+      if (!Array.isArray(list)) {
+        statements[keyId] ??= list as PublishedKeyStatement[];
+        continue;
+      }
+      const into = (statements[keyId] ??= []);
+      for (const st of list) {
+        const id = isRecord(st) && typeof st['id'] === 'string' ? `${keyId}|${st['id']}` : null;
+        const same = into.find((s) => (id !== null && isRecord(s) && `${keyId}|${String(s['id'])}` === id) || deepEqual(s, st));
+        if (same === undefined) {
+          into.push(st);
+          if (id !== null) statementPage.set(id, n);
+        } else if (!deepEqual(same, st)) {
+          findings.push({ code: 'EXPORT_PAGE_CONFLICT', page: n, detail: `Page ${n} carries key statement ${String((st as unknown as Record<string, unknown>)['id'])} of key ${keyId} with different content than page ${statementPage.get(id ?? '') ?? 'an earlier one'}.` });
+        }
+      }
+    }
+    for (const head of Array.isArray(m.batchHeads) ? m.batchHeads : []) {
+      if (!isRecord(head) || typeof head['id'] !== 'string') continue;
+      const id = head['id'].toLowerCase();
+      const known = heads.get(id);
+      if (known === undefined) heads.set(id, { head, page: n });
+      else if (!deepEqual(known.head, head)) findings.push({ code: 'EXPORT_PAGE_CONFLICT', page: n, detail: `Page ${n} carries batch head ${head['id']} with different content than page ${known.page}.` });
+    }
+    for (const seal of Array.isArray(m.historySeals) ? m.historySeals : []) {
+      if (!isRecord(seal) || typeof seal['id'] !== 'string') continue;
+      const id = seal['id'].toLowerCase();
+      const known = seals.get(id);
+      if (known === undefined) seals.set(id, { seal, page: n });
+      else if (!deepEqual(known.seal, seal)) findings.push({ code: 'EXPORT_PAGE_CONFLICT', page: n, detail: `Page ${n} carries history seal ${seal['id']} with different content than page ${known.page}.` });
+    }
+    if (m.anchoredFrom !== undefined) anchoredFrom = m.anchoredFrom;
+    for (const f of Array.isArray(p.verificationGuide?.unsignedFields) ? p.verificationGuide.unsignedFields : []) {
+      if (typeof f === 'string') unsigned.add(f);
+    }
+  });
+  const stated: { exportFormatVersion?: string; canonicalization?: string } = (format as { exportFormatVersion?: string; canonicalization?: string } | null) ?? {};
+  const meta: MergedMetadata['meta'] = {
+    ...(stated.exportFormatVersion !== undefined ? { exportFormatVersion: stated.exportFormatVersion } : {}),
+    ...(stated.canonicalization !== undefined ? { canonicalization: stated.canonicalization } : {}),
+    signingPublicKeys: keys,
+    signingKeyWindows: windows,
+    signingKeyStatements: statements,
+    ...(anchoredFrom !== undefined ? { anchoredFrom } : {}),
+    ...(heads.size > 0 ? { batchHeads: [...heads.values()].map((h) => h.head) } : {}),
+    ...(seals.size > 0 ? { historySeals: [...seals.values()].map((s) => s.seal) as NonNullable<RecordAuditExportInput['exportMetadata']['historySeals']> } : {}),
+  };
+  return { meta, findings, unsignedFields: [...unsigned] };
+}
+
+/** A page row as the record export's entry shape `verifyAuditExport` reads. */
+export function entryOfRow(row: ExportPageRow): AuditExportEntryInput {
+  const entry: AuditExportEntryInput = {
+    integrity: {
+      payloadHash: row.payloadHash as string,
+      previousHash: row.previousHash as string | null,
+      coseSign1: row.coseSign1 as string,
+      signingKeyId: row.signingKeyId as string | null,
+      ...(row.batch !== undefined ? { batch: row.batch } : {}),
+    },
+  };
+  const copy = <K extends keyof ExportPageRow & keyof AuditExportEntryInput>(key: K): void => {
+    if (row[key] !== undefined) (entry as unknown as Record<string, unknown>)[key] = row[key];
+  };
+  copy('chainPosition');
+  copy('createdAt');
+  copy('recordId');
+  copy('entryType');
+  copy('payload');
+  copy('actorId');
+  copy('actorRole');
+  copy('actorOwnerId');
+  copy('actorOidcIss');
+  copy('actorOidcSub');
+  copy('actorOidcSynthesized');
+  return entry;
+}
+
+/** The lowest and highest safe-integer position among `rows`, or null when none carries one. */
+export function positionRange(rows: ReadonlyArray<ExportPageRow>): { first: number; last: number } | null {
+  const positions = rows.map((r) => r.chainPosition).filter((p): p is number => Number.isSafeInteger(p) && (p as number) >= 1);
+  if (positions.length === 0) return null;
+  return { first: Math.min(...positions), last: Math.max(...positions) };
+}
+
+/** The base64url JSON object an opaque cursor decodes to, or null. */
+export function decodeCursor(cursor: unknown): Record<string, unknown> | null {
+  if (typeof cursor !== 'string' || cursor === '') return null;
+  try {
+    const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Verdicts from worst to best. */
+const VERDICT_ORDER: readonly Verdict[] = ['failed', 'unverifiable', 'unanchored', 'trusted'];
+
+/** The worse of two verdicts. */
+export function worseVerdict(a: Verdict, b: Verdict): Verdict {
+  return VERDICT_ORDER.indexOf(a) <= VERDICT_ORDER.indexOf(b) ? a : b;
+}
+
+const UNSUPPORTED = 'CHAIN_UNSUPPORTED_ALGORITHM';
+
+/** BATCH_UNATTESTED's detail when nothing dated the artifact's read (verify-core's own wording, in chain.ts). */
+const UNDATED = 'nothing dates when this artifact was cut';
+
+/**
+ * Put the walk's result together from its chains and the findings on its
+ * pages. The verdict is the worst chain's, `failed` on any page finding, and
+ * null on a walk that holds no entry.
+ */
+export function walkResult(input: {
+  chains: ExportChainResult[];
+  findings: ExportWalkFinding[];
+  walk: ExportWalkReport;
+  readTime: { exportDate: string | null; source: 'option' | 'pages' | null };
+  unsignedFields: string[];
+}): ExportWalkResultBase {
+  const { chains, findings, walk } = input;
+  const empty = walk.entries === 0;
+  let verdict: Verdict | null = null;
+  let representative: ExportChainResult | undefined;
+  for (const c of chains) {
+    if (verdict === null || worseVerdict(c.result.verdict, verdict) !== verdict) {
+      verdict = c.result.verdict;
+      representative = c;
+    }
+  }
+  if (findings.length > 0 && verdict !== null) verdict = 'failed';
+  if (empty) verdict = null;
+  const valid = !empty && findings.length === 0 && chains.every((c) => c.result.valid);
+  const firstFailed = chains.find((c) => c.result.verdict === 'failed' && c.result.brokenAt !== undefined)
+    ?? chains.find((c) => c.result.brokenAt !== undefined);
+  const brokenAt = findings[0] !== undefined
+    ? { chainKey: null, position: 0, code: findings[0].code, detail: findings[0].detail }
+    : firstFailed?.result.brokenAt !== undefined
+      ? { chainKey: firstFailed.chainKey, ...firstFailed.result.brokenAt }
+      : undefined;
+  // The key statements are the walk's, read once per chain: count their
+  // uncomputable checks once, and each chain's entries.
+  const entryUnsupported = (r: VerifyExportResult): number => r.entries.filter((e) => e.code === UNSUPPORTED).length;
+  const rep = representative?.result;
+  const algorithms = new Map<string, Uncomputable['algorithms'][number]>();
+  for (const c of chains) for (const a of c.result.uncomputable.algorithms) algorithms.set(`${a.algorithm ?? ''}|${a.cause}`, a);
+  const uncomputable: Uncomputable = rep === undefined
+    ? { count: 0, algorithms: [], consequences: [] }
+    : {
+        ...rep.uncomputable,
+        count: chains.reduce((sum, c) => sum + entryUnsupported(c.result), 0) + Math.max(0, rep.uncomputable.count - entryUnsupported(rep)),
+        algorithms: [...algorithms.values()],
+        consequences: verdict === 'unverifiable' ? [...new Set(chains.flatMap((c) => c.result.uncomputable.consequences))] : [],
+      };
+  const undated = chains.flatMap((c) => c.result.entries
+    .filter((e) => e.code === 'BATCH_UNATTESTED' && (e.detail ?? '').includes(UNDATED))
+    .map((e) => ({ chainKey: c.chainKey, position: e.position })));
+  const belowFloor = runtimeBelowFloor();
+  return {
+    verdict,
+    empty,
+    valid,
+    totalEntries: chains.reduce((sum, c) => sum + c.result.totalEntries, 0),
+    verifiedEntries: chains.reduce((sum, c) => sum + c.result.verifiedEntries, 0),
+    walk,
+    chains,
+    findings,
+    ...(brokenAt !== undefined ? { brokenAt } : {}),
+    // Every chain walks the same merged key material; a chain whose entries
+    // carry no verified signature (one still waiting for its batch head)
+    // reports that about itself, not about the walk's keys.
+    keyTrust: (rep?.keyTrust.status === 'no_anchored_signature' ? chains.find((c) => c.result.keyTrust.status === 'walked')?.result.keyTrust : undefined) ?? rep?.keyTrust ?? null,
+    uncomputable,
+    readTime: {
+      ...input.readTime,
+      undated,
+      detail: undated.length === 0
+        ? null
+        : `${undated.length} batched ${undated.length === 1 ? 'entry carries' : 'entries carry'} no inclusion proof, and nothing gave the time the pages were read, so each fails BATCH_UNATTESTED, as on an export that states no read time. Give the time the last page was read as exportDate: an entry written within ${BATCH_PENDING_GRACE_SECONDS} seconds before it is read as waiting for its batch head, and one written earlier still fails.`,
+    },
+    unsignedProjectionFields: input.unsignedFields,
+    ...(belowFloor !== null ? { runtime: belowFloor } : {}),
+  };
+}
+
+/** Cap a slice's verdict: a run not held to its chain's start or tip is never `trusted`. */
+export function capSlice(result: VerifyExportResult): VerifyExportResult {
+  return result.verdict === 'trusted' ? { ...result, verdict: 'unanchored' } : result;
+}
+
+/** The options `verifyAuditExport` reads, without the walk's own. */
+export function chainOptions<O extends VerifyExportOptions & { exportDate?: string }>(options: O): VerifyExportOptions {
+  const { exportDate: _date, ...rest } = options;
+  return rest;
+}

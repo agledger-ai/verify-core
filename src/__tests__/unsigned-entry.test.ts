@@ -164,6 +164,8 @@ describe('rule 2: an unsigned entry written once the install signs', () => {
     const before = validAllNulled();
     before.entries.splice(1);
     before.exportMetadata.totalEntries = 1;
+    // The coverage fields describe the chain the export carries.
+    Object.assign(before.exportMetadata.checkpointEvidence ?? {}, { lastEntryPosition: 1, uncoveredEntries: 1 });
     before.exportMetadata.signingKeyWindows = { k: { activatedAt: shiftMs(created, 1), retiredAt: null } };
     expect(verifyAuditExport(before).valid).toBe(true);
   });
