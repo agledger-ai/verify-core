@@ -264,7 +264,7 @@ function verifyKeyStatement(stmt: FederationKeyHistoryStatement, hubId: string):
     return 'it activates a key at a signed instant without naming a predecessor';
   }
   if (typ === 'succession' && predecessor === undefined) return 'it is a succession with no predecessor';
-  if (!verifyStatementSignature(subject.publicKey, String(stmt.subjectSignature), stmt.payload, hubId)) return 'its subjectSignature does not verify under its subject key';
+  if (!verifyStatementSignature(subject.publicKey, stmt.subjectSignature, stmt.payload, hubId)) return 'its subjectSignature does not verify under its subject key';
   if (typ === 'succession') {
     if (typeof stmt.predecessorSignature !== 'string' || predecessor === undefined || !verifyStatementSignature(predecessor.publicKey, stmt.predecessorSignature, stmt.payload, hubId)) {
       return 'its predecessorSignature does not verify under its predecessor key';
