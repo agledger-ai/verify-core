@@ -69,6 +69,8 @@ export {
   isPostQuantumKey,
   pinPredatesDetail,
   pinPredatesSuccessors,
+  isUnverifiable,
+  unverifiableVerdict,
   verdictOf,
   trustKeyFromDumpRow,
 } from './key-statements.js';
@@ -150,6 +152,9 @@ export {
   runtimeCanCompute,
   looksLikeEd25519Key,
   describeUnsupportedAlgorithm,
+  uncomputableAlgorithm,
+  uncomputableAlgorithms,
+  unverifiableDetail,
   decodeCoseSign1,
   verifyCoseSign1,
   extractActorClaim,
@@ -189,6 +194,8 @@ export type {
   AgentSignatureOutcome,
   ReceiptInclusionProof,
   ReceiptVerifyOutcome,
+  Uncomputable,
+  UncomputableAlgorithm,
 } from './primitives.js';
 
 export { decodeSignedClaim, uuidSubjectDigest, UNSIGNED_KID } from './claim.js';

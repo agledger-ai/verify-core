@@ -1677,10 +1677,46 @@ export type KeyTrustStatus = 'walked' | 'no_anchor' | 'no_anchored_signature';
  * anchored a signature (`keyTrust.status: 'walked'`), and `unanchored` when it
  * is valid but rests on nothing pinned, or when the only thing that failed is
  * that nothing is signed by a key the pinned trustAnchors anchor (see
- * {@link verdictOf}). Read this rather than `valid` alone: a valid result with
- * no `trustAnchors` is `unanchored`.
+ * {@link verdictOf}). `unverifiable` when it is not valid and every failure is
+ * a signature this host or this build could not compute
+ * (`CHAIN_UNSUPPORTED_ALGORITHM`): nothing was found wrong and nothing was
+ * verified (see {@link unverifiableVerdict}). Read this rather than `valid`
+ * alone: a valid result with no `trustAnchors` is `unanchored`.
  */
-export type Verdict = 'trusted' | 'unanchored' | 'failed';
+export type Verdict = 'trusted' | 'unanchored' | 'unverifiable' | 'failed';
+
+/**
+ * Whether a result is `unverifiable`: it is not valid, at least one failure
+ * is `CHAIN_UNSUPPORTED_ALGORITHM` (a signature this host refused to compute,
+ * or one under an algorithm this build cannot compute), and no failure is
+ * anything else. `failureCodes` is every failure the result reports, uncapped:
+ * its entries', its key-statement findings', and its count, checkpoint,
+ * receipt and read-log findings'. An entry the verifier never reached carries
+ * no failure of its own and adds nothing here.
+ */
+export function isUnverifiable(result: { valid: boolean; failureCodes: Iterable<string> }): boolean {
+  if (result.valid) return false;
+  let couldNotCompute = false;
+  for (const code of result.failureCodes) {
+    if (code !== 'CHAIN_UNSUPPORTED_ALGORITHM') return false;
+    couldNotCompute = true;
+  }
+  return couldNotCompute;
+}
+
+/**
+ * The {@link Verdict} of a result, with the could-not-compute rule first:
+ * `unverifiable` when {@link isUnverifiable} holds, and otherwise whatever
+ * `otherwise` gives (`sealedVerdict(verdictOf(...))`, which is called only
+ * then, so its reruns cost nothing on an unverifiable result). So a real
+ * failure anywhere is `failed`, a result that failed only to compute is
+ * `unverifiable`, and the `unanchored` readings of a pin that was not met or
+ * that predates the move to ML-DSA apply only when nothing was left
+ * uncomputed. `valid` is unchanged: an unverifiable result is not valid.
+ */
+export function unverifiableVerdict(result: { valid: boolean; failureCodes: Iterable<string> }, otherwise: () => Verdict): Verdict {
+  return isUnverifiable(result) ? 'unverifiable' : otherwise();
+}
 
 /**
  * The {@link Verdict} of a result that carries `valid` and a `keyTrust` report.
@@ -1706,6 +1742,9 @@ export type Verdict = 'trusted' | 'unanchored' | 'failed';
  * keys after it. The pinned key itself signed the handover, so this is not a
  * key from elsewhere; it is still not a trusted verdict, since nothing
  * post-quantum links the pin to them. The result keeps `valid: false`.
+ *
+ * This never returns `unverifiable`: wrap it in {@link unverifiableVerdict},
+ * which takes precedence over both `unanchored` readings of a failed run.
  */
 export function verdictOf(
   result: { valid: boolean; keyTrust: Pick<KeyTrustReport, 'status' | 'anchoredKeyIds'> & Partial<Pick<KeyTrustReport, 'anchors' | 'successorPins'>> },

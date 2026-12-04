@@ -12,18 +12,27 @@ const EXPORT_DIR = join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'export
 export const load = (name: string): RecordAuditExportInput =>
   JSON.parse(readFileSync(join(EXPORT_DIR, name), 'utf8')) as RecordAuditExportInput;
 
+/** The COSE alg and digest of each ECDSA key a test signs entries under. */
+const ECDSA: Partial<Record<TestKey['alg'], { alg: number; digest: string }>> = {
+  ES256: { alg: -7, digest: 'sha256' },
+  ES384: { alg: -35, digest: 'sha384' },
+  ES512: { alg: -36, digest: 'sha512' },
+};
+
 /**
- * valid.json with every entry re-signed under `key` and the chain relinked:
+ * valid.json with every entry re-signed under `key` (or the key `keyOf` gives
+ * for each entry's index) and the chain relinked:
  * what the holder of a leaked key that admitted `key` can produce.
  */
 export function resignedUnder(
-  key: TestKey,
+  keyOf: TestKey | ((index: number) => TestKey),
   editStatement?: (index: number, statement: Record<string, unknown>) => void,
 ): RecordAuditExportInput {
   const exp = load('valid.json');
-  const priv = { key: Buffer.from(key.privateKey, 'base64'), format: 'der' as const, type: 'pkcs8' as const };
   let prev: Buffer | null = null;
   for (const [i, e] of exp.entries.entries()) {
+    const key = typeof keyOf === 'function' ? keyOf(i) : keyOf;
+    const priv = { key: Buffer.from(key.privateKey, 'base64'), format: 'der' as const, type: 'pkcs8' as const };
     const [prot0, , payload0] = cborDecode(Buffer.from(e.integrity.coseSign1, 'base64').subarray(1), { useMaps: true }) as [Uint8Array, unknown, Uint8Array];
     let payload = payload0;
     if (editStatement !== undefined) {
@@ -33,9 +42,12 @@ export function resignedUnder(
     }
     const header = cborDecode(prot0, { useMaps: true }) as Map<number, unknown>;
     header.set(4, Uint8Array.from(Buffer.from(key.kid, 'hex')));
+    const ecdsa = ECDSA[key.alg];
+    if (ecdsa !== undefined) header.set(1, ecdsa.alg);
     (header.get(-65537) as Map<number, unknown>).set(2, prev === null ? null : Uint8Array.from(prev));
     const prot = cborEncode(header, rfc8949EncodeOptions);
-    const sig = sign(null, cborEncode(['Signature1', prot, new Uint8Array(0), payload], rfc8949EncodeOptions), priv);
+    const tbs = cborEncode(['Signature1', prot, new Uint8Array(0), payload], rfc8949EncodeOptions);
+    const sig = ecdsa !== undefined ? sign(ecdsa.digest, tbs, { ...priv, dsaEncoding: 'ieee-p1363' }) : sign(null, tbs, priv);
     const envelope = Buffer.concat([Buffer.from([0xd2]), Buffer.from(cborEncode([prot, new Map(), payload, Uint8Array.from(sig)], rfc8949EncodeOptions))]);
     const hash = createHash('sha256').update(envelope).digest();
     e.integrity.coseSign1 = envelope.toString('base64');
@@ -73,4 +85,28 @@ export function underAdmittedKey(): { exp: RecordAuditExportInput; pin: string; 
     [k.kid]: [published(succ, '2026-09-02T00:00:00.000100Z')],
   };
   return { exp, pin: `sha256:${g.digest}`, key: k };
+}
+
+/**
+ * The shape a Server that took the FIPS route writes: an Ed25519 vault key
+ * with its genesis, handed over to an ES384 key in a succession both signed,
+ * and the export's entries signed under the Ed25519 key. Pin `pin` (the ES384
+ * key): a host that computes Ed25519 reads it trusted.
+ */
+export function ed25519HistoryEs384Successor(): { exp: RecordAuditExportInput; pin: string; ed25519: TestKey; es384: TestKey } {
+  const ed25519 = makeKey('Ed25519');
+  const es384 = makeKey('ES384');
+  const genesis = statement('genesis', ed25519, { signers: [ed25519], activatedAt: T0 });
+  const succ = statement('succession', es384, { endorser: ed25519, signers: [ed25519, es384], activatedAt: T1 });
+  const exp = resignedUnder(ed25519);
+  const m = exp.exportMetadata;
+  delete m.checkpointEvidence;
+  m.signingPublicKeys = { [ed25519.kid]: ed25519.publicKey, [es384.kid]: es384.publicKey };
+  m.signingKeyWindows = { [ed25519.kid]: { activatedAt: ms(T0), retiredAt: null }, [es384.kid]: { activatedAt: ms(T1), retiredAt: null } };
+  m.anchoredFrom = `sha256:${es384.digest}`;
+  m.signingKeyStatements = {
+    [ed25519.kid]: [published(genesis, '2026-09-01T00:00:00.000100Z')],
+    [es384.kid]: [published(succ, '2026-09-02T00:00:00.000100Z')],
+  };
+  return { exp, pin: `sha256:${es384.digest}`, ed25519, es384 };
 }

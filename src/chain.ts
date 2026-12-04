@@ -321,9 +321,12 @@ export interface SignatureOutcome {
    * - `unsupported`: the signature could not be computed at all, either
    *   because this build does not implement the algorithm or because the host
    *   runtime refused it (an active OpenSSL FIPS provider carries no EdDSA).
-   *   CHAIN_UNSUPPORTED_ALGORITHM. A failure state, never a benign skip, and
-   *   never tamper evidence: distinguishing it from `invalid` is the whole
-   *   point, since only `invalid` means a signature was checked and failed.
+   *   CHAIN_UNSUPPORTED_ALGORITHM. Never a benign skip and never a pass: the
+   *   entry is not verified and the result is not valid. Never tamper
+   *   evidence either: distinguishing it from `invalid` is the whole point,
+   *   since only `invalid` means a signature was checked and failed. A result
+   *   whose only failures are this reads `unverifiable`, not `failed` (see
+   *   `unverifiableVerdict`).
    * - `pending`: the entry was written under the batched signing cadence and
    *   no batch head covers it yet, inside the time the Server lets one wait.
    *   Nothing signs it so far. Not a failure and not a verified signature.

@@ -434,21 +434,112 @@ export function describeUnsupportedAlgorithm(publicKeyBase64: string): string {
 
 /** The host-refused-this-algorithm sentence, shared by both ways of reaching it. */
 function describeRuntimeRefusal(keyAlg: KeyAlgorithm): string {
-  // The FIPS clause names a missing EdDSA implementation, so it belongs only
-  // to EdDSA. A FIPS provider carries ECDSA P-256 quite happily, and telling
-  // an ES256 auditor that EdDSA is absent sends them somewhere useless.
-  const cause =
-    isFipsActive() && keyAlg.name === 'Ed25519'
-      ? ' because the OpenSSL FIPS provider is active, and it carries no EdDSA.'
-      : keyAlg.name.startsWith('ML-DSA-')
-        ? ', most likely because this Node.js build predates ML-DSA support (upgrade Node.js).'
-        : '.';
   return (
     `commits to ${keyAlg.name}, which this verifier build supports but this HOST RUNTIME refused to compute` +
-    cause +
+    runtimeRefusalCause(keyAlg.name) +
     ' This is NOT tamper evidence: the signature was never checked, so the chain is neither verified nor refuted.' +
     ' Re-run the verification on a host without that restriction.'
   );
+}
+
+/** Why the host refused `name`, as the clause that ends the refusal sentence. */
+function runtimeRefusalCause(name: string): string {
+  // The FIPS clause names a missing EdDSA implementation, so it belongs only
+  // to EdDSA. A FIPS provider carries ECDSA P-256 quite happily, and telling
+  // an ES256 auditor that EdDSA is absent sends them somewhere useless.
+  return isFipsActive() && name === 'Ed25519'
+    ? ' because the OpenSSL FIPS provider is active, and it carries no EdDSA.'
+    : name.startsWith('ML-DSA-')
+      ? ', most likely because this Node.js build predates ML-DSA support (upgrade Node.js).'
+      : '.';
+}
+
+/**
+ * An algorithm a key commits to that could not be computed here, and why:
+ * `host` when this verifier build supports it and the host runtime refused to
+ * compute it (an active OpenSSL FIPS provider and Ed25519, or a Node.js build
+ * without ML-DSA), `build` when this verifier build cannot compute it.
+ * `algorithm` is null for a well-formed key of a type this build does not
+ * recognize at all.
+ */
+export interface UncomputableAlgorithm {
+  algorithm: string | null;
+  cause: 'host' | 'build';
+}
+
+/**
+ * The signature checks of a result that could not be computed
+ * (`CHAIN_UNSUPPORTED_ALGORITHM`), counted over the whole artifact, and the
+ * algorithms of its keys this host or build cannot compute. `count` 0 means
+ * every signature reached was computed.
+ */
+export interface Uncomputable {
+  count: number;
+  algorithms: UncomputableAlgorithm[];
+}
+
+/**
+ * The {@link UncomputableAlgorithm} of a key, given its SPKI DER base64, or
+ * null when this build and this host can both compute it, or when the bytes
+ * are not a public key at all (which is tamper class, not a gap).
+ */
+export function uncomputableAlgorithm(publicKeyBase64: string): UncomputableAlgorithm | null {
+  const keyAlg = resolveKeyAlgorithm(publicKeyBase64);
+  if (typeof keyAlg !== 'object') {
+    const refused = runtimeRefusedKey(publicKeyBase64);
+    if (refused) return { algorithm: refused.name, cause: 'host' };
+    return keyAlg === 'unrecognized' ? { algorithm: null, cause: 'build' } : null;
+  }
+  if (!keyAlg.verifiable) return { algorithm: keyAlg.name, cause: 'build' };
+  return runtimeCanCompute(keyAlg) ? null : { algorithm: keyAlg.name, cause: 'host' };
+}
+
+/**
+ * The algorithms among `publicKeys` (SPKI DER base64) this host or build
+ * cannot compute, each once, in the order first met.
+ */
+export function uncomputableAlgorithms(publicKeys: Iterable<string>): UncomputableAlgorithm[] {
+  const seen = new Map<string, UncomputableAlgorithm>();
+  for (const spki of publicKeys) {
+    const found = uncomputableAlgorithm(spki);
+    if (found === null) continue;
+    const id = `${found.cause}:${found.algorithm ?? ''}`;
+    if (!seen.has(id)) seen.set(id, found);
+  }
+  return [...seen.values()];
+}
+
+/**
+ * What to tell the holder of a result whose verdict is `unverifiable`: how
+ * many signature checks could not be computed and under which algorithms,
+ * that nothing was found wrong and nothing was verified, that it is neither
+ * evidence of tampering nor a pass, and the remedy for each cause. Built from
+ * the same claims as the `CHAIN_UNSUPPORTED_ALGORITHM` detail lines.
+ */
+export function unverifiableDetail(uncomputable: Uncomputable): string {
+  const { count, algorithms } = uncomputable;
+  const name = (a: UncomputableAlgorithm): string => a.algorithm ?? 'an algorithm this build does not recognize';
+  const host = algorithms.filter((a) => a.cause === 'host');
+  const build = algorithms.filter((a) => a.cause === 'build');
+  const where = host.length > 0 && build.length > 0
+    ? 'on this host or by this verifier build'
+    : build.length > 0 ? 'by this verifier build' : host.length > 0 ? 'on this host' : 'on this host or by this verifier build';
+  const under = algorithms.length > 0 ? ` under ${listOf(algorithms.map(name))}` : '';
+  const parts = [`${count} signature check${count === 1 ? '' : 's'}${under} could not be computed ${where}.`];
+  for (const a of host) {
+    parts.push(`This verifier build supports ${name(a)}, but this HOST RUNTIME refused to compute it${runtimeRefusalCause(name(a))}`);
+  }
+  if (build.length > 0) parts.push(`This verifier build cannot compute ${listOf(build.map(name))}.`);
+  parts.push('Nothing was found wrong and nothing was verified: those signatures were never checked, so the chain is neither verified nor refuted. This is NOT tamper evidence, and it is not a pass.');
+  if (host.length > 0) parts.push(`Re-run the verification on a host whose runtime computes ${listOf(host.map(name))}; the input is portable and the verification is offline.`);
+  if (build.length > 0) parts.push('Upgrade the verifier to a build that computes it, and verify again.');
+  if (algorithms.length === 0) parts.push('Re-run the verification on a host whose runtime computes the algorithm, or upgrade the verifier or Node.js.');
+  return parts.join(' ');
+}
+
+function listOf(items: readonly string[]): string {
+  if (items.length <= 1) return items.join('');
+  return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
 /** Best-effort FIPS detection, used only to explain a failure, never to gate one. */

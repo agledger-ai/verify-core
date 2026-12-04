@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { verifyAuditExport, type RecordAuditExportInput } from '../audit-export.js';
-import { load, published, resignedUnder, underAdmittedKey } from './export-fixtures.js';
+import { ed25519HistoryEs384Successor, load, published, resignedUnder, underAdmittedKey } from './export-fixtures.js';
 import { T0, T1, T2, makeKey, statement, type TestKey } from './key-statements-helpers.js';
 
 /**
@@ -49,6 +49,14 @@ describe('verifyAuditExport with trustAnchors', () => {
     expect(r.brokenAt).toMatchObject({ position: 1, code: 'CHAIN_SIGNING_KEY_UNANCHORED' });
     expect(r.entries.every((e) => e.code === 'CHAIN_SIGNING_KEY_UNANCHORED')).toBe(true);
     expect(r.keyTrust.anchoredFromPinned).toBe(false);
+  });
+
+  it('Ed25519 history handed over to an ES384 key, pinned on the ES384 key, is trusted on a host that computes Ed25519', () => {
+    const { exp, pin } = ed25519HistoryEs384Successor();
+    const r = verifyAuditExport(exp, { trustAnchors: [pin] });
+    expect(r.valid).toBe(true);
+    expect(r.verdict).toBe('trusted');
+    expect(r.uncomputable).toEqual({ count: 0, algorithms: [] });
   });
 
   it('pinned on another key, an untampered export is unanchored, not failed: the pin was not met, nothing was tampered with', () => {

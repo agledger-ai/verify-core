@@ -45,12 +45,28 @@ if (result.verdict === 'failed') {
   console.error(`Broken at position ${result.brokenAt?.position}: ${result.brokenAt?.code}`);
   process.exit(1);
 }
-console.log(result.verdict); // 'trusted', or 'unanchored' when nothing pinned backs the pass
+console.log(result.verdict); // 'trusted', 'unanchored' when nothing pinned backs the pass, or 'unverifiable'
 // { valid: true, verdict, verifiedEntries, totalEntries, keyTrust, keyProvenance: { supplied, embedded }, ... }
 ```
 
 Read `verdict` rather than `valid`: a valid result with no `trustAnchors` is
-`unanchored`, which is not a trusted verdict. An option the function does not
+`unanchored`, which is not a trusted verdict. The four verdicts:
+
+- `trusted`: every check passed, and the walk from your `trustAnchors`
+  anchored the keys the signatures verified under.
+- `unanchored`: every check passed, but nothing you pinned backs it (see
+  "Anchoring keys"). Also a pinned result that fails only because the pin was
+  not met, or only because the pin predates the move to ML-DSA.
+- `unverifiable`: `valid` is false, and every failure is a signature this
+  host or this build could not compute (`CHAIN_UNSUPPORTED_ALGORITHM`).
+  Nothing was found wrong and nothing was verified (see "Verifying on a
+  FIPS-locked host").
+- `failed`: anything else that failed. A real failure anywhere (a hash
+  mismatch, a signature that was checked and did not verify, a key-statement
+  finding, a count that does not hold) is `failed`, whatever else is
+  uncomputed beside it.
+
+ An option the function does not
 read throws `TypeError` rather than being ignored, so a misspelt option, or
 the old name `requireOutOfBandKeys` (the option is `requireSuppliedKeys`),
 cannot turn a check off without a word.
@@ -679,10 +695,39 @@ chain cannot be verified on a FIPS-locked host**. ES256 and ES384 chains can.
 That is reported as `CHAIN_UNSUPPORTED_ALGORITHM`, never as a signature
 failure. The two are kept apart because "I could not check this" and "I
 checked this and it failed" lead to opposite conclusions, and only one of them
-is grounds for a tamper investigation. The result still fails closed, because
-an unverified chain is not a verified one. To actually verify an Ed25519 chain,
-re-run on a host without the restriction; the export and keys are portable and
-the verification is entirely offline, so all it needs is a second host.
+is grounds for a tamper investigation.
+
+When every failure of a result is one of these, its `verdict` is
+`unverifiable`: nothing was found wrong and nothing was verified. `valid`
+stays false, because an unverified chain is not a verified one, and every
+failure is still listed in `entries` and `brokenAt`. Anything else failing
+beside them makes the verdict `failed`. `result.uncomputable` counts the
+signature checks that could not be computed and names the algorithms behind
+them, each with its cause (`host`: this build supports it and the runtime
+refused it; `build`: this build cannot compute it), and
+`unverifiableDetail(result.uncomputable)` gives the sentence to show:
+
+```ts
+import { unverifiableDetail, verifyAuditExport } from '@agledger/verify-core';
+
+const result = verifyAuditExport(exportDocument);
+if (result.verdict === 'unverifiable') {
+  // "3 signature checks under Ed25519 could not be computed on this host. ..."
+  console.warn(unverifiableDetail(result.uncomputable));
+}
+```
+
+The same holds under a pin. A Server that moved from Ed25519 to ES384 keeps
+its Ed25519 history, and a pin on the ES384 key reaches that history through
+the succession both keys signed. On a FIPS-locked host the Ed25519 half of it
+cannot be checked, so the Ed25519 key is `undecided` rather than
+anchored or unanchored, its entries are `CHAIN_UNSUPPORTED_ALGORITHM`, and the
+verdict is `unverifiable`. On a host that computes Ed25519 the same export and
+pin read `trusted`.
+
+To actually verify an Ed25519 chain, re-run on a host without the restriction;
+the export and keys are portable and the verification is entirely offline, so
+all it needs is a second host.
 
 ## Post-quantum signatures (ML-DSA)
 
@@ -697,7 +742,8 @@ each entry verifies under its own key.
 
 ML-DSA needs a Node.js build whose OpenSSL carries it. On one that does not,
 an ML-DSA chain is `CHAIN_UNSUPPORTED_ALGORITHM` (upgrade Node.js), never a
-signature failure, the same way an Ed25519 chain reads on a FIPS-locked host.
+signature failure, and its verdict `unverifiable`, the same way an Ed25519
+chain reads on a FIPS-locked host.
 
 ## ES384
 
@@ -731,6 +777,10 @@ if (ed25519 && !runtimeCanCompute(ed25519)) {
 // rather than asserting a refusal that did not happen.
 console.log(describeUnsupportedAlgorithm(spkiBase64));
 ```
+
+`uncomputableAlgorithm(spkiBase64)` gives the same answer as data: null when
+this build and this host can both compute the key, and otherwise its algorithm
+and whether the `host` or the `build` is the cause.
 
 `algorithmByName` exists for the case `resolveKeyAlgorithm` cannot serve: a host
 that refuses to *load* a key of some algorithm produces no key object to

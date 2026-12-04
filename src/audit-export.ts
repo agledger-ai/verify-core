@@ -41,7 +41,7 @@ import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
-import { decodeCoseSign1, decodePredicate, type AgentPublicKeyJwk } from './primitives.js';
+import { decodeCoseSign1, decodePredicate, uncomputableAlgorithms, type AgentPublicKeyJwk, type Uncomputable } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
 import {
   type CheckpointEvidenceInput,
@@ -59,6 +59,7 @@ import {
   reportKeyTrust,
   settleKeyTrust,
   sealedVerdict,
+  unverifiableVerdict,
   verdictOf,
   type DistrustedKey,
   type KeyStatementInput,
@@ -493,11 +494,21 @@ export interface VerifyExportResult {
   /** Receipts on a `?receipts=true` export: present vs verified. */
   receipts: ReceiptCounts;
   /**
-   * `trusted`, `unanchored` or `failed` (see `Verdict`). Read this rather
-   * than `valid` alone: a valid result with no `trustAnchors`, or none that
-   * anchored a signature, is `unanchored`, which is not a trusted verdict. So
-   * is a pinned result that failed only because the pin anchored no signature
-   * (`valid: false`; see `verdictOf`).
+   * The signature checks that could not be computed on this host or by this
+   * build (`CHAIN_UNSUPPORTED_ALGORITHM`, wherever it was reported), and the
+   * algorithms of the export's keys behind them. `unverifiableDetail` gives
+   * the sentence to show for it.
+   */
+  uncomputable: Uncomputable;
+  /**
+   * `trusted`, `unanchored`, `unverifiable` or `failed` (see `Verdict`). Read
+   * this rather than `valid` alone: a valid result with no `trustAnchors`, or
+   * none that anchored a signature, is `unanchored`, which is not a trusted
+   * verdict. So is a pinned result that failed only because the pin anchored
+   * no signature (`valid: false`; see `verdictOf`). A result whose only
+   * failures are signatures this host or build could not compute is
+   * `unverifiable` (`valid: false`; see `unverifiableVerdict`): nothing was
+   * found wrong, and nothing was verified.
    */
   verdict: Verdict;
 }
@@ -759,6 +770,20 @@ export function verifyAuditExport(
 
   const valid = chain.valid && keyTrust.findings.length === 0 && count.finding === undefined && identity.finding === undefined
     && checkpoint.finding === undefined && receipts.finding === undefined;
+  const failureCodes = [
+    ...chain.entries.flatMap((r) => (r.failure !== undefined ? [r.failure.code] : [])),
+    ...keyTrust.findings.map((f) => f.code),
+    ...[identity.finding, checkpoint.finding, count.finding, receipts.finding].flatMap((f) => (f !== undefined ? [f.code] : [])),
+  ];
+  const uncomputableCount = failureCodes.filter((c) => c === 'CHAIN_UNSUPPORTED_ALGORITHM').length;
+  const uncomputable: Uncomputable = {
+    count: uncomputableCount,
+    algorithms: uncomputableCount === 0 ? [] : uncomputableAlgorithms([
+      ...[...keys.values()].map((k) => k.spkiBase64),
+      ...(agentKeys?.values() ?? []),
+      ...[...(federationKeys?.values() ?? [])].flatMap((list) => list.map((k) => k.publicKey)),
+    ]),
+  };
   return {
     valid,
     totalEntries: chain.totalEntries,
@@ -789,10 +814,11 @@ export function verifyAuditExport(
     checkpointEvidence: checkpoint.report,
     receipts: receipts.counts,
     keyTrust,
-    verdict: sealedVerdict(verdictOf({ valid, keyTrust }, () => {
+    uncomputable,
+    verdict: unverifiableVerdict({ valid, failureCodes }, () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
       const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
       return verifyAuditExport(exportData, unpinned).valid;
-    }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal),
+    }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal)),
   };
 }
 
@@ -1001,6 +1027,7 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
     checkpointEvidence: { position: null, state: 'absent' },
     receipts: { present: 0, verified: 0 },
     keyTrust: reportKeyTrust(new Map(), null, null),
+    uncomputable: { count: 0, algorithms: [] },
     verdict: 'failed',
   };
 }
