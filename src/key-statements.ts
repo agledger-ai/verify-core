@@ -80,7 +80,7 @@ export type KeyStatementKind = (typeof KEY_STATEMENT_KINDS)[number];
  * envelope's wider acceptance (RFC 9864 fully-specified code points) does not
  * apply to statements.
  */
-const STATEMENT_COSE_ALG: Readonly<Record<string, number>> = Object.freeze({
+export const STATEMENT_COSE_ALG: Readonly<Record<string, number>> = Object.freeze({
   Ed25519: -8,
   ES256: -7,
   ES384: -35,
@@ -456,7 +456,8 @@ interface KeyStatementPayload {
   forced?: boolean;
 }
 
-interface Sign1 {
+/** A decoded statement-style COSE_Sign1: protected header `{1: alg, 3: cty, 4: kid}`. Internal. */
+export interface Sign1 {
   protectedBstr: Uint8Array;
   payloadBstr: Uint8Array;
   signature: Uint8Array;
@@ -471,7 +472,8 @@ function toBytes(v: unknown): Uint8Array | null {
   return null;
 }
 
-function decodeSign1(raw: unknown): Sign1 | null {
+/** Internal: not re-exported from the package. */
+export function decodeSign1(raw: unknown): Sign1 | null {
   const bytes = toBytes(raw);
   if (bytes === null || bytes.length === 0 || bytes[0] !== COSE_SIGN1_TAG_PREFIX) return null;
   try {
@@ -574,7 +576,8 @@ function decodeKeyStatementPayload(bytes: Uint8Array): KeyStatementPayload | nul
   return payload;
 }
 
-function sigStructure(protectedBstr: Uint8Array, payloadBstr: Uint8Array): Uint8Array {
+/** Internal: not re-exported from the package. */
+export function sigStructure(protectedBstr: Uint8Array, payloadBstr: Uint8Array): Uint8Array {
   return cborEncode([SIG_STRUCTURE_CONTEXT, protectedBstr, new Uint8Array(0), payloadBstr], rfc8949EncodeOptions);
 }
 

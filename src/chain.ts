@@ -45,6 +45,7 @@ import {
   extractAgentSignatureClaim,
   extractActorClaim,
   extractChainClaim,
+  extractHeaderAlg,
   extractKid,
   extractOnBehalfOfClaim,
   resolveKeyAlgorithm,
@@ -57,6 +58,7 @@ import {
 } from './primitives.js';
 import { canonicalizeJson, checkFederationWire, extractFederationWire, type FederationKeyRegistry } from './federation-wire.js';
 import { createHash } from 'node:crypto';
+import { checkBatchProof, isBatchedProtectedHeader, type BatchHeadRegistry, type BatchProofInput } from './batch.js';
 import type { FailureCode } from './failures.js';
 import { instantMs, rfc3339Ms } from './instant.js';
 import { assertKnownOptions } from './options.js';
@@ -243,6 +245,19 @@ export interface NormalizedEntry {
    * its authority comes only from hashing to the hash the entry signs.
    */
   inlinedEvidence?: { value: unknown };
+  /**
+   * The inclusion proof the artifact carries for an entry written under the
+   * batched signing cadence (an export's `integrity.batch`, a dump's
+   * `vault_batch_leaves.ndjson` row). Read only on an entry whose protected
+   * header carries the batch marker.
+   */
+  batch?: BatchProofInput | null;
+  /**
+   * The chain key a batch leaf names for this entry's chain: the record id on
+   * a record chain, the schema chain's checkpoint key on a schema chain. When
+   * absent, `scopeId` is used, which is right for a record export.
+   */
+  batchChainKey?: string;
 }
 
 /**
@@ -289,12 +304,15 @@ export interface SignatureOutcome {
    *   CHAIN_UNSUPPORTED_ALGORITHM. A failure state, never a benign skip, and
    *   never tamper evidence: distinguishing it from `invalid` is the whole
    *   point, since only `invalid` means a signature was checked and failed.
+   * - `pending`: the entry was written under the batched signing cadence and
+   *   no batch head covers it yet, inside the time the Server lets one wait.
+   *   Nothing signs it so far. Not a failure and not a verified signature.
    * - `accounted`: the signature verifies under a key `distrustedKeys` names,
    *   outside what the key is trusted for, and the entry was written before a
    *   key the walk trusts retired it (dumps only). Not a failure and not a
    *   verified entry: see {@link AccountedEntry}.
    */
-  state: 'ok' | 'invalid' | 'unsigned' | 'skipped' | 'not-checked' | 'decode-fail' | 'unsupported' | 'accounted';
+  state: 'ok' | 'invalid' | 'unsigned' | 'skipped' | 'not-checked' | 'decode-fail' | 'unsupported' | 'accounted' | 'pending';
   /** Provenance of the key the signature was checked against ('ok' / 'invalid'). */
   keySource?: KeySource;
 }
@@ -308,6 +326,8 @@ export interface ChainEntryResult {
   accounted?: { code: AccountedEntryCode; detail: string };
   signature: SignatureOutcome['state'];
   keySource?: KeySource;
+  /** True on an entry signed through a batch head rather than by its own signature. */
+  batched?: boolean;
 }
 
 /** The code an {@link AccountedEntry} carries. Not a {@link FailureCode}: it never fails a verdict. */
@@ -367,7 +387,7 @@ export interface ChainResult {
    * or `signatureCoverage.signed`.
    */
   accounted: AccountedEntry[];
-  signatureCoverage: { signed: number; unsigned: number; skipped: number; total: number };
+  signatureCoverage: SignatureCoverage;
   /** Which input-gated checks actually ran on this chain vs were skipped for absent input. */
   optionalChecks: Record<OptionalCheck, CheckApplicability>;
   /** How many signature checks resolved against supplied vs embedded keys. */
@@ -409,6 +429,22 @@ export interface ChainResult {
    * nothing signed binds a body. Always zero on a dump, which carries none.
    */
   evidenceBinding: EvidenceBindingCounts;
+}
+
+/**
+ * How many entries carried a verified signature (`signed`), none by design
+ * (`skipped`: written before the install began signing), or none yet
+ * (`pending`: a batched entry still waiting for its batch head). `batched`
+ * counts the `signed` entries that are signed through a batch head rather
+ * than by a signature of their own.
+ */
+export interface SignatureCoverage {
+  signed: number;
+  unsigned: number;
+  skipped: number;
+  total: number;
+  pending: number;
+  batched: number;
 }
 
 /** See {@link ChainResult.evidenceBinding}. */
@@ -468,6 +504,21 @@ export interface VerifyChainOptions {
    * switching the check off.
    */
   signingSince?: string | null;
+  /**
+   * The artifact's batch heads, judged (see `buildBatchHeadRegistry`). An
+   * entry carrying the batch marker is verified through its inclusion proof
+   * and the head it names here.
+   */
+  batchHeads?: BatchHeadRegistry;
+  /**
+   * The instant from which a batched entry with no inclusion proof is still
+   * inside the time the Server lets it wait for a head: the instant the
+   * artifact was cut, less `BATCH_PENDING_GRACE_SECONDS`. An unattested entry
+   * written at or after it is `pending`; one written before it, or when this
+   * is absent or null, fails BATCH_UNATTESTED. Throws `TypeError` when it is
+   * a string that does not parse.
+   */
+  batchPendingSince?: string | null;
 }
 
 /**
@@ -537,6 +588,12 @@ interface MustSign {
   signingSince: string | null;
 }
 
+/** What `verifyEntry` reads to judge a batched entry. */
+interface BatchContext {
+  heads: BatchHeadRegistry;
+  pendingSince: string | null;
+}
+
 /**
  * Verify a single hash chain. `entries` are all the entries for one scope; they
  * are sorted by chainPosition internally (so a reordered export array still
@@ -547,7 +604,7 @@ export function verifyChain(
   keys: KeyRegistry,
   options: VerifyChainOptions = {},
 ): ChainResult {
-  assertKnownOptions('verifyChain', options, ['requireKeyId', 'requireSuppliedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'signingSince'] satisfies ReadonlyArray<keyof VerifyChainOptions>);
+  assertKnownOptions('verifyChain', options, ['requireKeyId', 'requireSuppliedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'signingSince', 'batchHeads', 'batchPendingSince'] satisfies ReadonlyArray<keyof VerifyChainOptions>);
   const scopeId = entries[0]?.scopeId ?? '(empty)';
   const sorted = entries
     .map((entry, at) => ({ entry, at, key: positionKey(entry.chainPosition) }))
@@ -555,7 +612,7 @@ export function verifyChain(
     .map(({ entry }) => entry);
 
   const entryResults: ChainEntryResult[] = [];
-  const coverage = { signed: 0, unsigned: 0, skipped: 0, total: sorted.length };
+  const coverage: SignatureCoverage = { signed: 0, unsigned: 0, skipped: 0, total: sorted.length, pending: 0, batched: 0 };
   const optionalChecks: Record<OptionalCheck, CheckApplicability> = {
     payload_binding: 'skipped_no_input',
     oidc_actor: 'skipped_no_input',
@@ -602,6 +659,11 @@ export function verifyChain(
     }
   }
   const mustSign: MustSign = { signedBefore: false, signingSince };
+  const pendingSince = options.batchPendingSince ?? null;
+  if (pendingSince !== null && Number.isNaN(instantMs(pendingSince))) {
+    throw new TypeError(`batchPendingSince must be an RFC 3339 instant or null (got ${JSON.stringify(pendingSince)}).`);
+  }
+  const batchContext: BatchContext = { heads: options.batchHeads ?? new Map(), pendingSince };
 
   const unbound = { payload: false, federation: false };
   let previousHash: string | null = null;
@@ -616,6 +678,7 @@ export function verifyChain(
       options,
       optionalChecks,
       mustSign,
+      batchContext,
     );
     // As the Server's walk does: any earlier row naming a key, whatever its own
     // verdict, means this chain was already being signed.
@@ -653,6 +716,7 @@ export function verifyChain(
     switch (result.signature) {
       case 'ok':
         coverage.signed++;
+        if (result.batched === true) coverage.batched++;
         if (result.keySource === 'supplied') keyProvenance.supplied++;
         else if (result.keySource === 'embedded') keyProvenance.embedded++;
         break;
@@ -661,6 +725,9 @@ export function verifyChain(
         break;
       case 'skipped':
         coverage.skipped++;
+        break;
+      case 'pending':
+        coverage.pending++;
         break;
       // 'not-checked' / 'invalid' / 'decode-fail' / 'unsupported' are failure
       // states: the entry is already counted as broken, so it contributes to
@@ -887,6 +954,7 @@ function verifyEntry(
   options: VerifyChainOptions,
   optionalChecks: Record<OptionalCheck, CheckApplicability>,
   mustSign: MustSign,
+  batchContext: BatchContext,
 ): ChainEntryResult {
   const { scopeId } = entry;
 
@@ -1144,8 +1212,15 @@ function verifyEntry(
       // key material the registry does not lie about: anything else under
       // its id is bytes the database's writer wrote.
       const bound = key.distrustSpan?.retiredAt ?? null;
+      // A batched entry carries no signature of its own: the head that covers
+      // it is what has to hold.
+      const holds = (): boolean => {
+        if (!isBatchedProtectedHeader(parts.protectedBstr)) return verifyCoseSign1(envelopeBytes, key.spkiBase64) === 'ok';
+        const judged = judgeBatchedEntry(entry, expectedPosition, parts, key, batchContext);
+        return judged.state === 'ok' || judged.state === 'accounted';
+      };
       if (bound !== null && isInstant(entry.createdAt) && rfc3339Ms(entry.createdAt) < instantMs(bound)
-        && !declaredAlgorithmLies(key) && verifyCoseSign1(envelopeBytes, key.spkiBase64) === 'ok') {
+        && !declaredAlgorithmLies(key) && holds()) {
         return accountedResult(scopeId, expectedPosition, `Entry written ${entry.createdAt} is signed by key ${entry.signingKeyId}, which distrustedKeys names and no signed key statement links to a pinned trust anchor, before ${bound}, when a key the walk trusts retired it: the distrust entry accounts for it. Not verified, and not a failure.`);
       }
       return fail(
@@ -1223,6 +1298,20 @@ function verifyEntry(
     }
   }
 
+  // The batched cadence: the marker in the protected header says the entry is
+  // signed through a batch head. An entry without the marker is held to its
+  // own signature below, where an empty one fails CHAIN_SIGNATURE_INVALID.
+  if (isBatchedProtectedHeader(parts.protectedBstr)) {
+    const judged = judgeBatchedEntry(entry, expectedPosition, parts, key, batchContext);
+    if (judged.state === 'failed') return judged.result;
+    if (judged.state === 'pending') return { scopeId, position: expectedPosition, valid: true, signature: 'pending', batched: true };
+    if (accountedPastCutoff !== null) return accountedResult(scopeId, expectedPosition, accountedPastCutoff);
+    if (judged.state === 'accounted') {
+      return accountedResult(scopeId, expectedPosition, `Entry written ${entry.createdAt ?? ''} under key ${entry.signingKeyId} is covered by a batch head the distrust entry accounts for: ${judged.detail} Not verified, and not a failure.`);
+    }
+    return { scopeId, position: expectedPosition, valid: true, signature: 'ok', keySource: judged.keySource ?? key.source, batched: true };
+  }
+
   const outcome = verifyCoseSign1(envelopeBytes, key.spkiBase64);
   if (outcome === 'unsigned') {
     // An all-zero signature slot on an entry that CLAIMS a signing key. The
@@ -1267,6 +1356,63 @@ function verifyEntry(
     `COSE_Sign1 signature did not verify against key ${entry.signingKeyId}.`,
     outcome === 'decode-fail' ? 'decode-fail' : 'invalid',
   );
+}
+
+type BatchedEntryJudgement =
+  | { state: 'ok'; keySource?: KeySource }
+  | { state: 'accounted'; detail: string }
+  | { state: 'pending' }
+  | { state: 'failed'; result: ChainEntryResult };
+
+/**
+ * Judge an entry that carries the batch marker: its envelope (the writer's
+ * `alg`, an empty signature), then its inclusion proof and the head it names.
+ * The caller has already resolved, anchored and placed the entry's own key.
+ */
+function judgeBatchedEntry(
+  entry: NormalizedEntry,
+  position: number,
+  parts: { protectedBstr: Uint8Array; signature: Uint8Array },
+  key: VerificationKey,
+  context: BatchContext,
+): BatchedEntryJudgement {
+  const { scopeId } = entry;
+  const failed = (code: FailureCode, detail: string, state?: SignatureOutcome['state']): BatchedEntryJudgement =>
+    ({ state: 'failed', result: fail(scopeId, position, code, detail, state) });
+  const keyAlg = resolveKeyAlgorithm(key.spkiBase64);
+  if (typeof keyAlg !== 'object') {
+    return keyAlg === 'unrecognized'
+      ? failed('CHAIN_UNSUPPORTED_ALGORITHM', `Key ${entry.signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`, 'unsupported')
+      : failed('CHAIN_SIGNATURE_INVALID', `Key ${entry.signingKeyId} is not a public key, so nothing can be read under it.`, 'invalid');
+  }
+  const headerAlg = extractHeaderAlg(parts.protectedBstr);
+  if (headerAlg === null || !keyAlg.coseAlgs.includes(headerAlg)) {
+    return failed('CHAIN_ALG_MISMATCH', `Protected-header alg (label 1) is absent or is not an algorithm key ${entry.signingKeyId} can produce. Tamper class: a rewritten alg must read as forgery, never as an upgrade notice.`, 'invalid');
+  }
+  if (parts.signature.length !== 0) {
+    return failed('CHAIN_SIGNATURE_INVALID', `Entry carries the batch marker and a signature of ${parts.signature.length} bytes; a batched entry's signature is empty.`, 'invalid');
+  }
+  const proof = entry.batch;
+  if (proof === undefined || proof === null) {
+    if (context.pendingSince !== null && isInstant(entry.createdAt) && rfc3339Ms(entry.createdAt) >= instantMs(context.pendingSince)) {
+      return { state: 'pending' };
+    }
+    return failed('BATCH_UNATTESTED', context.pendingSince === null
+      ? 'Entry carries the batch marker and no inclusion proof, and nothing dates when this artifact was cut, so it cannot be read as still waiting for its batch head.'
+      : `Entry carries the batch marker and no inclusion proof, and was written ${entry.createdAt ?? '(no createdAt)'}, before ${context.pendingSince}: longer before the artifact was cut than an entry waits for its batch head.`);
+  }
+  if (typeof proof !== 'object' || typeof proof.batchId !== 'string') {
+    return failed('BATCH_LEAF_MISMATCH', 'The entry\'s batch proof is not { batchId, leafIndex, treeSize, auditPath }.');
+  }
+  const head = context.heads.get(proof.batchId.toLowerCase());
+  if (head === undefined) {
+    return failed('BATCH_HEAD_INVALID', `Entry names batch head ${proof.batchId}, which the artifact does not carry.`);
+  }
+  if (head.state === 'unsupported') return failed('CHAIN_UNSUPPORTED_ALGORITHM', head.detail, 'unsupported');
+  if (head.state === 'invalid') return failed('BATCH_HEAD_INVALID', head.detail);
+  const wrong = checkBatchProof(entry.batchChainKey ?? scopeId, position, entry.payloadHash, proof, head);
+  if (wrong !== null) return failed('BATCH_LEAF_MISMATCH', wrong);
+  return head.state === 'accounted' ? { state: 'accounted', detail: head.detail } : { state: 'ok', keySource: head.keySource };
 }
 
 function checkOidcActor(

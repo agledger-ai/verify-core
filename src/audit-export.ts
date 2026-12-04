@@ -28,11 +28,14 @@ import {
   type EvidenceBindingCounts,
   type NormalizedEntry,
   type OptionalCheck,
+  type SignatureCoverage,
   type SignatureOutcome,
   type VerificationKey,
 } from './chain.js';
 import type { FailureCode } from './failures.js';
-import { instantMs } from './instant.js';
+import { instantMs, rfc3339Ms } from './instant.js';
+import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
+import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { assertKnownOptions } from './options.js';
 import { decodeCoseSign1, decodePredicate, type AgentPublicKeyJwk } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
@@ -124,6 +127,13 @@ export interface AuditExportEntryInput {
      * `payload.contentHash`. Unsigned; the signed hash is in the payload.
      */
     contentBinding?: string;
+    /**
+     * On an entry written under the batched signing cadence: the RFC 9162
+     * inclusion proof from the entry's leaf to the root its batch head signs
+     * (`exportMetadata.batchHeads`). Absent on a batched entry no head covers
+     * yet. The entry is verified through it.
+     */
+    batch?: { batchId: string; leafIndex: number; treeSize: number; auditPath: string[] } | null;
   };
 }
 
@@ -179,6 +189,14 @@ export interface RecordAuditExportInput {
      * (`checkpoint_evidence`); the coverage fields are the Server's word.
      */
     checkpointEvidence?: CheckpointEvidenceInput | null;
+    /** When the Server cut the export. Unsigned; it dates how long a batched entry with no proof has waited. */
+    exportDate?: string;
+    /**
+     * The signed batch heads the export's batched entries name, each once
+     * (a Server on the batched signing cadence). Verified under keys resolved
+     * like the entries' keys, at each head's own `createdAt`.
+     */
+    batchHeads?: Array<{ id: string; signingKeyId: string; coseSign1: string; createdAt: string }>;
   };
   entries: AuditExportEntryInput[];
   /**
@@ -353,7 +371,12 @@ export interface VerifyExportResult {
   brokenAt?: { position: number; code: FailureCode; detail?: string };
   entries: EntryVerificationResult[];
   recordId: string;
-  signatureCoverage: { signed: number; unsigned: number; skipped: number; total: number };
+  /**
+   * `signed` counts entries whose signature verified, `batched` how many of
+   * those are signed through a batch head, `skipped` entries from before the
+   * install began signing, and `pending` batched entries no head covers yet.
+   */
+  signatureCoverage: SignatureCoverage;
   /**
    * Which input-gated checks ran on this export.
    *
@@ -563,6 +586,7 @@ export function verifyAuditExport(
       signingKeyId: integrity.signingKeyId as string | null,
       createdAt: e.createdAt,
     };
+    if (integrity.batch !== undefined && integrity.batch !== null) base.batch = integrity.batch;
     // Binding-integrity: when the export carries the denormalized row `payload`
     // (Server 0.26 and later), cross-check it against the predicate decoded from the
     // signed bytes, the export's own verificationGuide step 4. The threat is
@@ -616,7 +640,19 @@ export function verifyAuditExport(
     return base;
   });
 
+  // Batch heads are verified under the same keys as the entries. An entry
+  // with the batch marker and no proof is still waiting for its head only
+  // when it was written within the Server's grace of the export being cut;
+  // `exportDate` is the export's own word, so it can only excuse the last
+  // entries of a chain, which then read `pending` and count as unsigned.
+  const rawHeads: unknown = meta.batchHeads;
+  const batchHeads = buildBatchHeadRegistry(Array.isArray(rawHeads) ? rawHeads.filter(isRecord) as unknown as BatchHeadInput[] : [], keys);
+  const cutAt = typeof meta.exportDate === 'string' ? rfc3339Ms(meta.exportDate) : NaN;
+  const batchPendingSince = Number.isNaN(cutAt) ? null : new Date(cutAt - BATCH_PENDING_GRACE_SECONDS * 1000).toISOString();
+
   const chain = verifyChain(normalized, keys, {
+    batchHeads,
+    batchPendingSince,
     requireKeyId: options.requireKeyId,
     requireSuppliedKeys: options.requireSuppliedKeys,
     agentKeys,
@@ -868,7 +904,7 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
     brokenAt: { position: 0, code: 'UNSUPPORTED_FORMAT', detail },
     entries: [{ position: 0, valid: false, code: 'UNSUPPORTED_FORMAT', detail }],
     recordId,
-    signatureCoverage: { signed: 0, unsigned: 0, skipped: 0, total: totalEntries },
+    signatureCoverage: { signed: 0, unsigned: 0, skipped: 0, total: totalEntries, pending: 0, batched: 0 },
     optionalChecks: {
       payload_binding: 'skipped_no_input',
       oidc_actor: 'skipped_no_input',

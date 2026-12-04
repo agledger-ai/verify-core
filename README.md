@@ -130,6 +130,10 @@ cannot turn a check off without a word.
   entry's own `coseSign1` bytes at leaf `chainPosition - 1` of a tree no larger
   than the chain. A Receipt that does not, or one missing from some entries
   only, fails `RECEIPT_INVALID`. `result.receipts` counts them.
+- **Batched entries**, on an export from a Server on the batched signing
+  cadence: an entry with the batch marker in its protected header is verified
+  through `integrity.batch` and the head it names in
+  `exportMetadata.batchHeads` (see [Batched signing](#batched-signing)).
 - **The record id**: `result.recordId` is the id the entries sign, never the
   unsigned `exportMetadata.recordId`. A metadata id that disagrees with what
   the entries sign, or entries that name different records, fails
@@ -151,6 +155,55 @@ which ran, so "not checked" never reads as "passed".
 its own (from SCRAPI, say), call
 `verifyReceipt(receiptBytes, signedStatementBytes, transparencyServicePublicKeyBase64)`,
 which returns `'ok'` or the reason it failed.
+
+## Batched signing
+
+A Server can sign chain entries in batches (`vaultSigningCadence: "batched"`
+on `/v1/conformance`). A batched record-chain or schema-chain entry carries
+protected-header label `-65541` with value 1 and an empty signature. The marker
+is inside the protected header, so the entry's `payloadHash` covers it. A
+signed batch head then covers the entry: one COSE_Sign1 under a vault key over
+an RFC 9162 Merkle root. The platform-ops chain is always signed per entry.
+
+`verifyAuditExport` verifies a batched entry in three steps:
+
+1. **The entry.** Its key is resolved, anchored and held to its window as for
+   any entry, its header `alg` must be one that key signs under, and its
+   signature must be empty. A marked entry that carries a signature, and an
+   unmarked entry with an empty one, fail `CHAIN_SIGNATURE_INVALID`.
+2. **The proof.** `integrity.batch` (`batchId`, `leafIndex`, `treeSize`,
+   `auditPath`) must reach the head's signed root from the entry's own leaf:
+   56 bytes holding the record id, the chain position and the entry's
+   `payloadHash`. A proof that does not is `BATCH_LEAF_MISMATCH`.
+3. **The head.** The entry in `exportMetadata.batchHeads` with that id must be
+   a batch head for that id, signed by a key that is anchored and inside its
+   window at the head's `createdAt`. The head's key can differ from the
+   entry's. Anything else is `BATCH_HEAD_INVALID`.
+
+An entry signed this way counts in `signatureCoverage.signed` and in
+`signatureCoverage.batched`.
+
+A batched entry with no proof is one no head covers yet. The Server gives an
+entry 300 seconds to be covered, so the verifier reads one written within 300
+seconds before `exportMetadata.exportDate` as `pending`: the result stays
+valid, the entry counts in `signatureCoverage.pending` and not as signed, and
+a result with no signed entry is not a trusted verdict. An entry with no proof
+that is older than that, or an export that does not say when it was cut, fails
+`BATCH_UNATTESTED`. Export the record again to get the proof.
+
+To check a head or a proof yourself:
+
+```ts
+import { buildBatchHeadRegistry, checkBatchProof } from '@agledger/verify-core';
+
+// `keys` is a KeyRegistry (buildKeyRegistry, then applyKeyTrust when you pin).
+const heads = buildBatchHeadRegistry(exportData.exportMetadata.batchHeads ?? [], keys);
+const head = heads.get(proof.batchId.toLowerCase());
+if (head?.state === 'ok') {
+  // null when the proof reaches the signed root, else what is wrong with it.
+  const wrong = checkBatchProof(recordId, chainPosition, payloadHash, proof, head);
+}
+```
 
 ## Anchoring keys
 

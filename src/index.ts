@@ -33,6 +33,7 @@ export type {
   ChainEntryResult,
   ChainResult,
   EvidenceBindingCounts,
+  SignatureCoverage,
   VerifyChainOptions,
 } from './chain.js';
 
@@ -85,6 +86,18 @@ export type {
   Verdict,
   VerificationKeysDocument,
 } from './key-statements.js';
+export {
+  BATCH_HEAD_CTY,
+  BATCH_LEAF_FORMAT,
+  BATCH_MARKER_LABEL,
+  BATCH_PENDING_GRACE_SECONDS,
+  batchLeafBytes,
+  checkBatchProof,
+  isBatchedProtectedHeader,
+} from './batch.js';
+export type { BatchHeadRegistry, BatchHeadVerdict, BatchProofInput } from './batch.js';
+export { buildBatchHeadRegistry, judgeBatchHead } from './batch-head.js';
+export type { BatchHeadInput } from './batch-head.js';
 export {
   FEDERATION_KEY_STATEMENT_DOMAIN,
   FEDERATION_WIRE_SCHEME,

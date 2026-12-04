@@ -634,7 +634,7 @@ export function verifyCoseSign1(
 }
 
 /** Decode the protected header's `alg` (label 1); null when absent or not an int. */
-function extractHeaderAlg(protectedBstr: Uint8Array): number | null {
+export function extractHeaderAlg(protectedBstr: Uint8Array): number | null {
   try {
     const ph = cborDecode(protectedBstr, { ...STRICT_CBOR_DECODE, useMaps: true }) as Map<number, unknown>;
     const alg = ph.get(COSE_HEADER_ALG);

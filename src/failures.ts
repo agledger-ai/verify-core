@@ -10,6 +10,9 @@
  *   CHECKPOINT_* vault checkpoint cross-check against the live chain
  *   TENANT_*     org_admin_reads Merkle log + signed tree heads
  *   KEY_*        the vault key statements themselves (the key registry)
+ *   BATCH_*      entries signed through a batch head (the batched cadence);
+ *                Server mirrors of `batch_unattested`, `batch_leaf_mismatch`
+ *                and `batch_head_invalid`
  *   <bare>       input/format-level failures that precede any chain walk
  *
  * Every code carries an actionable next step (`suggestion`) so a result is a
@@ -135,6 +138,10 @@ export type FailureCode =
   | 'CHECKPOINT_ACCOUNTED_RUN_EXCEEDED'
   // --- SCITT Receipts on a ?receipts=true export ---
   | 'RECEIPT_INVALID'
+  // --- the batched signing cadence ---
+  | 'BATCH_UNATTESTED'
+  | 'BATCH_LEAF_MISMATCH'
+  | 'BATCH_HEAD_INVALID'
   // --- the issuer the Server signs under ---
   | 'CHAIN_ISSUER_CHANGE_UNEXPLAINED'
   // --- org_admin_reads Merkle log + STH ---
@@ -239,6 +246,12 @@ const SUGGESTIONS: Record<FailureCode, string> = {
     'More than 1000 checkpoints a distrustedKeys entry accounts for sit above the newest checkpoint that entry does not cover. A rotation writes a fresh checkpoint at the next tip, so a run this long is rows planted under the leaked key. Treat the chain as unanchored and escalate to the operator (Server scan: checkpoint_accounted_run_exceeded).',
   RECEIPT_INVALID:
     'A SCITT Receipt on a ?receipts=true export does not hold: it does not decode, its signature does not verify under the key its kid names, its inclusion proof does not reach the signed Merkle root from the entry\'s own COSE_Sign1 bytes, it names a leaf other than the entry\'s position or a tree larger than the chain, its key is not anchored, or only some entries carry one. The entry\'s chain checks still stand on their own; treat the Receipt as forged and fetch the export again with ?receipts=true.',
+  BATCH_UNATTESTED:
+    'An entry written under the batched signing cadence (batch marker in its protected header, empty signature) carries no inclusion proof, and was written longer before the artifact was cut than the Server lets an entry wait for its batch head. Nothing signs the entry: it is what a writer holding no key leaves on the chain, or an entry whose proof was removed. Fetch the export again; if the proof is still absent, compare with the Server\'s own scan (batch_unattested) and escalate to the operator.',
+  BATCH_LEAF_MISMATCH:
+    'A batched entry\'s inclusion proof does not reach the root its batch head signs from the entry\'s own leaf (chain key, chain position and payloadHash), or the batch leaf filed for it names another entry hash. The head does not cover these bytes: the entry or its proof was altered after the head was signed. Treat the entry as unsigned and re-obtain the artifact from the operator (Server scan: batch_leaf_mismatch).',
+  BATCH_HEAD_INVALID:
+    'The batch head a batched entry names is absent from the artifact, does not decode, signs another id, tree size, root or leaf format than it is filed under, or does not verify under an anchored key inside that key\'s window at the head\'s write time; the detail says which. Every entry the head covers is unattested. Re-obtain the artifact, verify with keys taken out of band, and compare with the Server\'s own scan (batch_head_invalid).',
   CHAIN_ISSUER_CHANGE_UNEXPLAINED:
     'An entry is signed under an issuer (CWT iss) that no ISSUER_CHANGE_ANNOUNCED and ISSUER_CHANGED pair on the platform-ops chain accounts for. The Server refuses to boot under a new issuer without that procedure, so the entry was signed by a process configured outside it, or by a party writing the database directly. Treat entries under the unexplained issuer as unproven and escalate to the operator.',
   TENANT_READ_LEAF_HASH_MISMATCH:
