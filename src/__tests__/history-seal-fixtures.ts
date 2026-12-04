@@ -60,6 +60,8 @@ export interface SealOpts {
   cty?: string;
   /** Sign the entries under this key instead of the sealed classical key. */
   entriesUnder?: TestKey;
+  /** The successor's parameter set; default ML-DSA-65. */
+  pqAlg?: 'ML-DSA-65' | 'ML-DSA-87';
 }
 
 export interface Built {
@@ -95,7 +97,7 @@ export function closureWithHistory(subject: TestKey, endorser: TestKey, history:
  */
 export function sealed(opts: SealOpts = {}): Built {
   const classical = makeKey('Ed25519');
-  const pq = makeKey('ML-DSA-65');
+  const pq = makeKey(opts.pqAlg ?? 'ML-DSA-65');
   const exp = resignedUnder(opts.entriesUnder ?? classical);
   const m = exp.exportMetadata;
   delete m.checkpointEvidence;

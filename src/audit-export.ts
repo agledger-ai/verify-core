@@ -41,7 +41,7 @@ import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
-import { decodeCoseSign1, decodePredicate, anchorAlgorithms, hasComputableAnchor, isVerifyingAsIfHostComputed, uncomputableAlgorithms, verifyAsIfHostComputed, type AgentPublicKeyJwk, type Uncomputable } from './primitives.js';
+import { decodeCoseSign1, decodePredicate, anchorAlgorithms, hasComputableAnchor, isVerifyingAsIfHostComputed, runtimeBelowFloor, uncomputableAlgorithms, verifyAsIfHostComputed, type AgentPublicKeyJwk, type RuntimeBelowFloor, type Uncomputable } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
 import {
   type CheckpointEvidenceInput,
@@ -502,6 +502,13 @@ export interface VerifyExportResult {
    */
   uncomputable: Uncomputable;
   /**
+   * Present only when the running Node.js is older than `NODE_FLOOR`, which
+   * does not compute ML-DSA. Read it before the verdict: show
+   * `belowFloorNotice(result.runtime)` first and do not act on the verdict
+   * until the same input is verified on a Node.js at or above the floor.
+   */
+  runtime?: RuntimeBelowFloor;
+  /**
    * `trusted`, `unanchored`, `unverifiable` or `failed` (see `Verdict`). Read
    * this rather than `valid` alone: a valid result with no `trustAnchors`, or
    * none that anchored a signature, is `unanchored`, which is not a trusted
@@ -813,6 +820,7 @@ export function verifyAuditExport(
         return verifyAuditExport(exportData, unpinned).valid;
       }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal),
     );
+  const belowFloor = runtimeBelowFloor();
   const uncomputable: Uncomputable = {
     count: uncomputableCount,
     algorithms,
@@ -866,6 +874,7 @@ export function verifyAuditExport(
     receipts: receipts.counts,
     keyTrust,
     uncomputable,
+    ...(belowFloor !== null ? { runtime: belowFloor } : {}),
     verdict,
   };
 }

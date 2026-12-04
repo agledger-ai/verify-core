@@ -160,6 +160,9 @@ export {
   hasComputableAnchor,
   anchorAlgorithms,
   unverifiableDetail,
+  NODE_FLOOR,
+  runtimeBelowFloor,
+  belowFloorNotice,
   decodeCoseSign1,
   verifyCoseSign1,
   extractActorClaim,
@@ -201,6 +204,7 @@ export type {
   ReceiptVerifyOutcome,
   Uncomputable,
   UncomputableAlgorithm,
+  RuntimeBelowFloor,
 } from './primitives.js';
 
 export { decodeSignedClaim, uuidSubjectDigest, UNSIGNED_KID } from './claim.js';

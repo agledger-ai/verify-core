@@ -19,6 +19,9 @@ const ECDSA: Partial<Record<TestKey['alg'], { alg: number; digest: string }>> = 
   ES512: { alg: -36, digest: 'sha512' },
 };
 
+/** The COSE alg of each ML-DSA parameter set. */
+const ML_DSA_ALG: Partial<Record<TestKey['alg'], number>> = { 'ML-DSA-65': -49, 'ML-DSA-87': -50 };
+
 /**
  * valid.json with every entry re-signed under `key` (or the key `keyOf` gives
  * for each entry's index) and the chain relinked:
@@ -44,7 +47,7 @@ export function resignedUnder(
     const header = cborDecode(prot0, { useMaps: true }) as Map<number, unknown>;
     header.set(4, Uint8Array.from(Buffer.from(key.kid, 'hex')));
     const ecdsa = ECDSA[key.alg];
-    header.set(1, ecdsa !== undefined ? ecdsa.alg : -8);
+    header.set(1, ecdsa !== undefined ? ecdsa.alg : ML_DSA_ALG[key.alg] ?? -8);
     (header.get(-65537) as Map<number, unknown>).set(1, e.chainPosition);
     (header.get(-65537) as Map<number, unknown>).set(2, prev === null ? null : Uint8Array.from(prev));
     const prot = cborEncode(header, rfc8949EncodeOptions);

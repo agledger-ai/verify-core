@@ -26,7 +26,10 @@ CBOR decoding.
 npm install @agledger/verify-core
 ```
 
-Node 24 or newer. If you want a ready-made verifier rather than a library, use
+Node.js 24.6.0 or newer, the first release that computes ML-DSA, the Server's
+default signing algorithm. `runtimeBelowFloor()` reports an older runtime, and a
+result reached on one carries `runtime` (show `belowFloorNotice(result.runtime)`
+first, and verify again on a current Node.js before acting on the verdict). If you want a ready-made verifier rather than a library, use
 [`@agledger/verify`](https://github.com/agledger-ai/verify) for a full-vault dump
 or the `verify` command in [`@agledger/cli`](https://github.com/agledger-ai/cli)
 for a single record export.
@@ -820,7 +823,8 @@ ML-DSA needs a Node.js build whose OpenSSL carries it, and a host whose
 active provider computes it. On a host that does not, an ML-DSA chain is
 `CHAIN_UNSUPPORTED_ALGORITHM`, never a signature failure: the detail says the
 active OpenSSL FIPS provider did not compute it when one is active, and to
-upgrade Node.js otherwise. Its verdict follows the rule above, the same way an
+upgrade Node.js otherwise (Node.js computes ML-DSA from 24.6.0; a release that
+loads an ML-DSA key without reporting its type reads the same way). Its verdict follows the rule above, the same way an
 Ed25519 chain reads on a FIPS-locked host.
 
 ## ES384

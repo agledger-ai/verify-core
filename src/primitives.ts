@@ -166,6 +166,48 @@ export function declaredKeyAlgorithm(spkiDer: Uint8Array): KeyAlgorithm | null {
   return null;
 }
 
+/** AlgorithmIdentifier contents (OID, then the curve OID for EC) for each table entry, hex. */
+const SPKI_ALGORITHM_IDS: ReadonlyArray<{ table: string; id: string }> = [
+  { table: 'ed25519', id: '06032b6570' },
+  { table: 'ec:prime256v1', id: '06072a8648ce3d020106082a8648ce3d030107' },
+  { table: 'ec:secp384r1', id: '06072a8648ce3d020106052b81040022' },
+  { table: 'ml-dsa-44', id: '0609608648016503040311' },
+  { table: 'ml-dsa-65', id: '0609608648016503040312' },
+  { table: 'ml-dsa-87', id: '0609608648016503040313' },
+];
+
+/** The header length and content length of the DER element at `at`, or null. */
+function derElement(der: Uint8Array, at: number, tag: number): { start: number; end: number } | null {
+  if (der[at] !== tag || at + 1 >= der.length) return null;
+  const first = der[at + 1] ?? 0;
+  let length = first;
+  let start = at + 2;
+  if (first >= 0x80) {
+    const lengthBytes = first & 0x7f;
+    if (lengthBytes === 0 || lengthBytes > 4) return null;
+    length = 0;
+    for (let i = 0; i < lengthBytes; i++) length = length * 256 + (der[start + i] ?? 0);
+    start += lengthBytes;
+  }
+  const end = start + length;
+  return end <= der.length ? { start, end } : null;
+}
+
+/**
+ * The table key the SPKI AlgorithmIdentifier of these bytes names (its OID,
+ * and its curve for EC), read without node:crypto; null for any other
+ * algorithm or for bytes that are not an SPKI. What the key IS, so that what
+ * the host made of it can be checked against it.
+ */
+function spkiAlgorithmTableKey(der: Uint8Array): string | null {
+  const outer = derElement(der, 0, 0x30);
+  if (outer === null) return null;
+  const algorithmId = derElement(der, outer.start, 0x30);
+  if (algorithmId === null) return null;
+  const id = Buffer.from(der.subarray(algorithmId.start, algorithmId.end)).toString('hex');
+  return SPKI_ALGORITHM_IDS.find((entry) => entry.id === id)?.table ?? null;
+}
+
 /**
  * The narrow case where a key that would not LOAD must not read as tamper: the
  * bytes declare Ed25519 or ML-DSA by OID and this host cannot compute it.
@@ -250,6 +292,13 @@ function resolveOnHost(publicKeyBase64: string): KeyAlgorithm | 'unparseable' | 
     const type = keyObj.asymmetricKeyType;
     const tableKey =
       type === 'ec' ? `ec:${keyObj.asymmetricKeyDetails?.namedCurve ?? 'unknown'}` : (type ?? '');
+    // A host can load a key without knowing its type: Node.js 24.5 loads an
+    // ML-DSA key with `asymmetricKeyType` undefined, and computes nothing
+    // under it. A key the host does not type as its own OID says is one the
+    // host did not load, so it reads as the refused load does: the algorithm
+    // its bytes declare, if this host cannot compute that, else not a key.
+    const declared = spkiAlgorithmTableKey(der);
+    if (declared !== null && declared !== tableKey) throw new TypeError('the host did not type this key as its SPKI algorithm');
     resolved = KEY_ALGORITHMS[tableKey] ?? 'unrecognized';
   } catch {
     resolved = 'unparseable';
@@ -431,6 +480,43 @@ export function runtimeCanCompute(keyAlg: KeyAlgorithm): boolean {
   return assumingHostRefusals() && keyAlg.verifiable && ALGORITHM_KATS.has(keyAlg);
 }
 
+/** The lowest Node.js release this package verifies on: the first that computes ML-DSA, the Server's default signing algorithm. */
+export const NODE_FLOOR = '24.6.0';
+
+/** Present on a result, and returned by {@link runtimeBelowFloor}, only when the running Node.js is older than {@link NODE_FLOOR}. */
+export interface RuntimeBelowFloor {
+  belowFloor: true;
+  /** The running Node.js, as `process.version` gives it. */
+  nodeVersion: string;
+  /** The lowest Node.js release verification runs on. */
+  floor: string;
+}
+
+/**
+ * Whether the running Node.js is older than {@link NODE_FLOOR}; null when it
+ * is not. Node.js releases before the floor do not compute ML-DSA, so a
+ * verdict reached there on a record a current Server signed is not one to
+ * act on. The command-line verifiers stop here and reach no verdict; a
+ * library caller reads this, or `runtime` on a result, and does the same.
+ */
+export function runtimeBelowFloor(): RuntimeBelowFloor | null {
+  const parse = (v: string): number[] => v.replace(/^v/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const running = parse(process.version);
+  const floor = parse(NODE_FLOOR);
+  for (let i = 0; i < 3; i++) {
+    const a = running[i] ?? 0;
+    const b = floor[i] ?? 0;
+    if (a > b) return null;
+    if (a < b) return { belowFloor: true, nodeVersion: process.version, floor: NODE_FLOOR };
+  }
+  return null;
+}
+
+/** The sentence to show first when {@link runtimeBelowFloor} is not null. */
+export function belowFloorNotice(runtime: RuntimeBelowFloor): string {
+  return `This Node.js runtime (${runtime.nodeVersion}) does not compute ML-DSA, the Server's default signing algorithm: verification needs Node.js ${runtime.floor} or later. Run it again on Node.js ${runtime.floor} or later before acting on any result from this runtime.`;
+}
+
 /**
  * The host's own answer for `keyAlg`, from the known-answer test, whatever
  * {@link verifyAsIfHostComputed} assumes.
@@ -521,7 +607,7 @@ function runtimeRefusalCause(name: string): string {
     : name.startsWith('ML-DSA-')
       ? isFipsActive()
         ? ' because the OpenSSL FIPS provider active on this host did not compute it.'
-        : ', most likely because this Node.js build predates ML-DSA support (upgrade Node.js).'
+        : ` because this Node.js runtime (${process.version}) does not compute it; Node.js computes ML-DSA from 24.6.0, so upgrade Node.js.`
       : '.';
 }
 
@@ -799,7 +885,11 @@ export function uncomputableNote(uncomputable: Pick<Uncomputable, 'count' | 'alg
   const host = algorithms.some((a) => a.cause === 'host');
   const build = algorithms.some((a) => a.cause === 'build');
   const where = host && build ? 'on this host or by this verifier build' : build ? 'by this verifier build' : 'on this host';
-  return `Beside that, ${count} signature check${count === 1 ? '' : 's'}${under} could not be computed ${where} (CHAIN_UNSUPPORTED_ALGORITHM): not checked here, so neither verified nor refuted.`;
+  const mlDsa = !isFipsActive() && algorithms.some((a) => a.cause === 'host' && a.algorithm?.startsWith('ML-DSA-') === true);
+  const upgrade = mlDsa
+    ? ` This Node.js runtime (${process.version}) does not compute ML-DSA; Node.js computes it from 24.6.0, so upgrade Node.js and verify again.`
+    : '';
+  return `Beside that, ${count} signature check${count === 1 ? '' : 's'}${under} could not be computed ${where} (CHAIN_UNSUPPORTED_ALGORITHM): not checked here, so neither verified nor refuted.${upgrade}`;
 }
 
 function listOf(items: readonly string[]): string {
