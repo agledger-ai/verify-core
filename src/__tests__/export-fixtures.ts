@@ -44,7 +44,7 @@ export function resignedUnder(
     const header = cborDecode(prot0, { useMaps: true }) as Map<number, unknown>;
     header.set(4, Uint8Array.from(Buffer.from(key.kid, 'hex')));
     const ecdsa = ECDSA[key.alg];
-    if (ecdsa !== undefined) header.set(1, ecdsa.alg);
+    header.set(1, ecdsa !== undefined ? ecdsa.alg : -8);
     (header.get(-65537) as Map<number, unknown>).set(1, e.chainPosition);
     (header.get(-65537) as Map<number, unknown>).set(2, prev === null ? null : Uint8Array.from(prev));
     const prot = cborEncode(header, rfc8949EncodeOptions);
@@ -243,4 +243,66 @@ export function es384Forgeries(): {
     es384: g.es384,
     attacker,
   };
+}
+
+/** `exp` with its last entry's signature replaced and its hash recomputed. */
+export function withLastSignature(exp: RecordAuditExportInput, signature: Uint8Array): RecordAuditExportInput {
+  const e = exp.entries.at(-1)!;
+  const [prot, unprot, payload] = cborDecode(Buffer.from(e.integrity.coseSign1, 'base64').subarray(1), { useMaps: true }) as [Uint8Array, unknown, Uint8Array];
+  const envelope = Buffer.concat([Buffer.from([0xd2]), Buffer.from(cborEncode([prot, unprot, payload, signature], rfc8949EncodeOptions))]);
+  e.integrity.coseSign1 = envelope.toString('base64');
+  e.integrity.payloadHash = createHash('sha256').update(envelope).digest('hex');
+  return exp;
+}
+
+/**
+ * The FIPS route: a Server that wrote an Ed25519 history, moved to ES384
+ * (a succession both keys sign) and retired the Ed25519 key (a closure the
+ * ES384 key signs), and what can be made of it without the Server's keys.
+ * `history` is the Ed25519 record, `es384` a record written after the move.
+ * Every row is a forgery or an edit; none may read trusted or unanchored
+ * under a pin on the ES384 key.
+ */
+export function fipsRouteRows(): {
+  history: ReturnType<typeof ed25519HistoryEs384Successor>;
+  es384: ReturnType<typeof ed25519HistoryEs384Successor>;
+  rows: Record<string, { exp: RecordAuditExportInput; pins: { es: string; ed: string } }>;
+} {
+  const RETIRED = '2026-12-04T00:00:00.000000Z';
+  const history = ed25519HistoryEs384Successor({ retiredAt: RETIRED });
+  const es384 = ed25519HistoryEs384Successor({ retiredAt: '2026-09-03T00:00:00.000000Z', entriesUnder: 'ES384' });
+  const copy = (g: typeof history): RecordAuditExportInput => structuredClone(g.exp);
+  const pinsOf = (g: typeof history) => ({ es: g.pin, ed: g.edPin });
+  // An entry appended under the Ed25519 kid at `createdAt`, its signature 64 random bytes.
+  const appended = (g: typeof history, createdAt: string): RecordAuditExportInput => {
+    const base = copy(g);
+    const last = structuredClone(base.entries.at(-1)!);
+    last.chainPosition = base.entries.length + 1;
+    last.createdAt = createdAt;
+    base.entries.push(last);
+    const keyOf = (i: number): TestKey => (i === base.entries.length - 1 ? g.ed25519 : base.entries[i]!.integrity.signingKeyId === g.es384.kid ? g.es384 : g.ed25519);
+    const exp = withLastSignature(resignedUnder(keyOf, undefined, base), randomBytes(64));
+    exp.exportMetadata.totalEntries = exp.entries.length;
+    return exp;
+  };
+  // A closure of the ES384 key retiring it early, signed only with random
+  // bytes under the Ed25519 kid: nothing this host computes stands behind it.
+  const forgedClosure = (g: typeof history): RecordAuditExportInput => {
+    const exp = copy(g);
+    const closure = statement('closure', g.es384, { endorser: { ...g.ed25519, opaque: true }, signers: [{ ...g.ed25519, opaque: true }], activatedAt: T1, retiredAt: '2026-09-02T00:00:01.000000Z', createdAt: '2026-09-02T00:00:02.000000Z' });
+    const lists = exp.exportMetadata.signingKeyStatements as Record<string, unknown[]>;
+    lists[g.es384.kid] = [...lists[g.es384.kid] ?? [], published(closure, '2026-09-02T00:00:02.000100Z')];
+    return exp;
+  };
+  const rows: Record<string, { exp: RecordAuditExportInput; pins: { es: string; ed: string } }> = {
+    'last history entry, all-zero signature': { exp: withLastSignature(copy(history), new Uint8Array(64)), pins: pinsOf(history) },
+    ...Object.fromEntries([0, 1, 63, 65, 200].map((n) => [`last history entry, ${n}-byte signature`, { exp: withLastSignature(copy(history), new Uint8Array(n).fill(7)), pins: pinsOf(history) }])),
+    'history entry appended after the Ed25519 key retired': { exp: appended(history, '2026-12-05T00:00:00.000Z'), pins: pinsOf(history) },
+    'history entry appended inside the window': { exp: appended(history, '2026-12-03T09:00:00.000Z'), pins: pinsOf(history) },
+    'Ed25519 entry on the ES384 record, after the Ed25519 key retired': { exp: appended(es384, '2026-12-03T09:00:00.000Z'), pins: pinsOf(es384) },
+    'Ed25519 entry on the ES384 record, backdated into the Ed25519 window': { exp: appended(es384, '2026-09-02T12:00:00.000Z'), pins: pinsOf(es384) },
+    'forged Ed25519-only closure retiring the ES384 key early': { exp: forgedClosure(es384), pins: pinsOf(es384) },
+    'forged Ed25519-only closure on the history': { exp: forgedClosure(history), pins: pinsOf(history) },
+  };
+  return { history, es384, rows };
 }

@@ -1355,16 +1355,21 @@ function verifyEntry(
         `Key ${entry.signingKeyId} is not linked by any signed key statement to a pinned trust anchor.`,
       );
     }
-    if (key.trust === 'undecided') {
-      return fail(
-        scopeId,
-        expectedPosition,
-        'CHAIN_UNSUPPORTED_ALGORITHM',
-        `Key ${entry.signingKeyId} is linked to a pinned anchor only through a key statement signed under an algorithm this host cannot compute, and ${describeUnsupportedAlgorithm(key.spkiBase64)}`,
-        'unsupported',
-      );
-    }
   }
+  // A key linked to a pin only through a statement this host could not check.
+  // The checks that need no computation (the registry's own consistency, the
+  // window, the signature's shape) still run first, so a failure they find is
+  // named whatever this host can compute; only an entry that passes them reads
+  // as could-not-compute.
+  const undecided = key.trust === 'undecided'
+    ? () => fail(
+      scopeId,
+      expectedPosition,
+      'CHAIN_UNSUPPORTED_ALGORITHM',
+      `Key ${entry.signingKeyId} is linked to a pinned anchor only through a key statement signed under an algorithm this host cannot compute, and ${describeUnsupportedAlgorithm(key.spkiBase64)}`,
+      'unsupported',
+    )
+    : null;
 
   // Registry self-consistency: when the input surface declares an algorithm for
   // this key, it must agree with what the SPKI
@@ -1426,6 +1431,7 @@ function verifyEntry(
   // The batched cadence: the marker in the protected header says the entry is
   // signed through a batch head. An entry without the marker is held to its
   // own signature below, where an empty one fails CHAIN_SIGNATURE_INVALID.
+  if (undecided !== null && isBatchedProtectedHeader(parts.protectedBstr)) return undecided();
   if (isBatchedProtectedHeader(parts.protectedBstr)) {
     const judged = judgeBatchedEntry(entry, expectedPosition, parts, key, batchContext);
     if (judged.state === 'failed') return judged.result;
@@ -1438,6 +1444,11 @@ function verifyEntry(
   }
 
   const outcome = verifyCoseSign1(envelopeBytes, key.spkiBase64);
+  // Under an undecided key only a failure that needed no computation stands
+  // on its own (a malformed envelope, the all-zero sentinel, a wrong length,
+  // a header alg the key cannot produce); anything else, a signature a rerun
+  // assumes included, is the could-not-compute reading.
+  if (undecided !== null && outcome !== 'unsigned' && outcome !== 'alg-mismatch' && outcome !== 'invalid') return undecided();
   if (outcome === 'unsigned') {
     // An all-zero signature slot on an entry that CLAIMS a signing key. The
     // Server writes a key id only beside a signature it made with that key,

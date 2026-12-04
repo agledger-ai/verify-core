@@ -798,10 +798,16 @@ export function verifyAuditExport(
   const computableAnchor = (): boolean => hasComputableAnchor(options.trustAnchors ?? [], anchorKeys());
   // A counterfactual rerun (see verifyAsIfHostComputed) reads only `valid`,
   // so it takes no verdict of its own and runs no rerun of its own.
+  // The rerun's own result, when it ran: on a failed result its first break
+  // is one the host's refusals do not explain, by construction.
+  let rerun: VerifyExportResult | null = null;
   const verdict: Verdict = isVerifyingAsIfHostComputed()
     ? (valid ? 'unanchored' : 'failed')
     : unverifiableVerdict(
-      { valid, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => verifyAsIfHostComputed(() => verifyAuditExport(exportData, given).valid, { statements: !computableAnchor() }) },
+      { valid, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => {
+        rerun = verifyAsIfHostComputed(() => verifyAuditExport(exportData, given), { statements: !computableAnchor() });
+        return rerun.valid;
+      } },
       () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
         const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
         return verifyAuditExport(exportData, unpinned).valid;
@@ -819,9 +825,15 @@ export function verifyAuditExport(
   };
   // On a failed result the break named is the first one that is not a check
   // this host or build could not compute; those are summed up in
-  // `uncomputable`. Where nothing else failed, the first of them stands.
+  // `uncomputable`. Where this run found none, the rerun's first break names
+  // what failed with the refused checks assumed; where neither did (a key of
+  // a type this build cannot compute, which the input alone asserts), the
+  // first of them stands.
+  const rerunBreak = (rerun as VerifyExportResult | null)?.brokenAt;
   const brokenAt = verdict === 'failed' && firstBreak?.code === UNSUPPORTED
-    ? firstRefutation(chain.entries, keyTrust.findings, [identity.finding, checkpoint.finding, count.finding, receipts.finding]) ?? firstBreak
+    ? firstRefutation(chain.entries, keyTrust.findings, [identity.finding, checkpoint.finding, count.finding, receipts.finding])
+      ?? (rerunBreak !== undefined && rerunBreak.code !== UNSUPPORTED ? rerunBreak : undefined)
+      ?? firstBreak
     : firstBreak;
   return {
     valid,

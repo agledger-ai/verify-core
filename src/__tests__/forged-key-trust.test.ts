@@ -196,3 +196,7 @@ describe('checks that need no computation read the same on every host', () => {
     expect(failed).toBeGreaterThan(30);
   });
 });
+
+// The same rows under this file's verify() refusal.
+const { fipsRouteProperty } = await import('./fips-route-property.js');
+fipsRouteProperty(verifyAuditExport);

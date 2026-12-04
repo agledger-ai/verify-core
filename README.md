@@ -750,7 +750,12 @@ Checks that need no computation run before the host is asked whether it
 computes the algorithm, so they read the same on every host: a signature of
 the wrong length is `CHAIN_SIGNATURE_INVALID`, an all-zero signature is the
 unsigned sentinel, and a protected-header `alg` the key cannot produce is
-`CHAIN_ALG_MISMATCH`.
+`CHAIN_ALG_MISMATCH`. They run on an entry whose key this host could not
+establish too, and so does the key's window: an entry written after its key
+retired reads `CHAIN_KEY_EXPIRED` whatever this host can compute. Where this
+run finds no failure but could-not-compute ones and the second run fails,
+`brokenAt` is the second run's first break, which the refused checks do not
+explain.
 
 The verdict is reserved for a refusal the verifier establishes on this host
 itself: whether the host computes an algorithm is decided by this build's own
