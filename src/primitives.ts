@@ -157,7 +157,7 @@ const ML_DSA_SPKI: ReadonlyArray<{ table: string; prefix: Buffer; length: number
  * can refuse at load: a Node.js build without ML-DSA cannot load an ML-DSA
  * key, and that must read as "not verified here", not as tamper.
  */
-function declaredKeyAlgorithm(spkiDer: Uint8Array): KeyAlgorithm | null {
+export function declaredKeyAlgorithm(spkiDer: Uint8Array): KeyAlgorithm | null {
   if (looksLikeEd25519Key(spkiDer)) return KEY_ALGORITHMS['ed25519'] ?? null;
   const bytes = Buffer.from(spkiDer);
   for (const { table, prefix, length } of ML_DSA_SPKI) {

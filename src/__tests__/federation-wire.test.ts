@@ -330,9 +330,9 @@ describe('a sealed federation message on a receiver\'s chain', () => {
     expect(r.federationWire).toEqual({ present: 0, verified: 0, failed: 0, afterRetirement: 0 });
   });
 
-  it('refuses a federation key that is not an Ed25519 key before verifying anything', () => {
+  it('refuses a key that is not a federation key before verifying anything', () => {
     expect(() => buildFederationKeyRegistry({ [SENDER_HUB]: 'not a key' })).toThrow(TypeError);
-    expect(() => buildFederationKeyRegistry({ [SENDER_HUB]: makeKey('ES256').publicKey })).toThrow(/not an Ed25519 public key/);
+    expect(() => buildFederationKeyRegistry({ [SENDER_HUB]: makeKey('ES256').publicKey })).toThrow(/not a federation public key/);
     expect(() => buildFederationKeyRegistry([{ hubId: '', publicKey: sender.publicKey }])).toThrow(/names no hubId/);
     expect(() => verifyAuditExport(load('valid.json'), { federationKeys: { [SENDER_HUB]: 'nope' } })).toThrow(TypeError);
   });
@@ -547,5 +547,136 @@ describe('a sealed federation message under a key the sender has since changed',
       { hubId: hub, publicKey: stranger.publicKey, history: succession },
       { hubId: hub, publicKey: k('K4').publicKey },
     ])).toThrow(/federationKeys\[0\] \([0-9a-f]{16}\), federationKeys\[1\] \([0-9a-f]{16}\)/);
+  });
+});
+
+describe('a message sealed under an ML-DSA-87 or ES384 federation key', () => {
+  const P384_ORDER = BigInt('0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973');
+  const HUB = 'hub-pq';
+
+  /** Sign as a Server from 4.0.0 does: the key's own algorithm, ES384 as low-S r||s. */
+  function rawSign(key: TestKey, input: string): Buffer {
+    const priv = { key: Buffer.from(key.privateKey, 'base64'), format: 'der' as const, type: 'pkcs8' as const };
+    if (key.alg !== 'ES384') return sign(null, Buffer.from(input, 'utf8'), priv);
+    const sig = sign('sha384', Buffer.from(input, 'utf8'), { ...priv, dsaEncoding: 'ieee-p1363' });
+    const s = BigInt(`0x${sig.subarray(48).toString('hex')}`);
+    if (s > P384_ORDER / 2n) Buffer.from((P384_ORDER - s).toString(16).padStart(96, '0'), 'hex').copy(sig, 48);
+    return sig;
+  }
+  const spell = (key: TestKey, input: string): string => rawSign(key, input).toString(key.alg === 'Ed25519' ? 'hex' : 'base64url');
+
+  function exportSealedBy(key: TestKey, signature?: (wire: FederationWire) => string) {
+    const wire = sealed(sender, body, { senderHubId: HUB, senderPublicKey: key.publicKey });
+    wire.signature = signature ? signature(wire) : spell(key, federationSignInput(wire));
+    return exportWithWire(vault, AT, projection(wire, { peerHubId: HUB }));
+  }
+  const check = (key: TestKey, signature?: (wire: FederationWire) => string) =>
+    verifyAuditExport(exportSealedBy(key, signature), { federationKeys: { [HUB]: key.publicKey } });
+
+  it.each(['ML-DSA-87', 'ES384'] as const)('verifies a base64url signature under %s', (alg) => {
+    const r = check(makeKey(alg));
+    expect(r.valid).toBe(true);
+    expect(r.federationWire).toMatchObject({ present: 1, verified: 1, failed: 0 });
+  });
+
+  it.each([
+    ['hex', (key: TestKey) => (w: FederationWire) => rawSign(key, federationSignInput(w)).toString('hex')],
+    ['padded base64', (key: TestKey) => (w: FederationWire) => rawSign(key, federationSignInput(w)).toString('base64')],
+    ['base64url with a trailing character', (key: TestKey) => (w: FederationWire) => `${spell(key, federationSignInput(w))}A`],
+  ])('refuses a signature spelled as %s', (_name, spelled) => {
+    const key = makeKey('ML-DSA-87');
+    const r = check(key, spelled(key));
+    expect(r.valid).toBe(false);
+    expect(r.brokenAt).toMatchObject({ code: 'CHAIN_FEDERATION_WIRE_INVALID', detail: expect.stringMatching(/4627 bytes of base64url without padding/) as unknown });
+  });
+
+  it('refuses an ES384 signature in its high-S form, which verifies as ECDSA and is not the form a Server signs', () => {
+    const key = makeKey('ES384');
+    const r = check(key, (w) => {
+      const sig = rawSign(key, federationSignInput(w));
+      const s = BigInt(`0x${sig.subarray(48).toString('hex')}`);
+      Buffer.from((P384_ORDER - s).toString(16).padStart(96, '0'), 'hex').copy(sig, 48);
+      return sig.toString('base64url');
+    });
+    expect(r.valid).toBe(false);
+    expect(r.brokenAt?.detail).toMatch(/low S/);
+  });
+
+  it('refuses a base64url signature under an Ed25519 key', () => {
+    const r = verifyAuditExport(
+      exportWithWire(vault, AT, projection({ ...sealed(sender, body), signature: Buffer.alloc(64).toString('base64url') })),
+      { federationKeys: { [SENDER_HUB]: sender.publicKey } },
+    );
+    expect(r.brokenAt?.detail).toMatch(/64 bytes of hex/);
+  });
+
+  it('a signature by another key of the same algorithm does not verify', () => {
+    const key = makeKey('ML-DSA-87');
+    const other = makeKey('ML-DSA-87');
+    const r = check(key, (w) => spell(other, federationSignInput(w)));
+    expect(r.brokenAt?.detail).toMatch(/does not verify/);
+  });
+
+  it('takes ML-DSA-87 and ES384 keys as pins, and no other', () => {
+    for (const alg of ['ML-DSA-87', 'ES384'] as const) {
+      const key = makeKey(alg);
+      expect(normalizeFederationKey(key.publicKey)).toBe(key.publicKey);
+    }
+    expect(normalizeFederationKey(makeKey('ML-DSA-65').publicKey)).toBeNull();
+    expect(normalizeFederationKey(makeKey('ES256').publicKey)).toBeNull();
+  });
+
+  describe('with a key history that crosses algorithms', () => {
+    const digestOf = (key: TestKey) => createHash('sha256').update(Buffer.from(key.publicKey, 'base64')).digest('hex');
+    const old = makeKey('Ed25519');
+    const next = makeKey('ML-DSA-87');
+    const HANDOVER = '2026-12-01T00:00:00.000000Z';
+    const DOMAIN = 'agledger.federation.key-statement.v1';
+    const statementOf = (payload: Record<string, unknown>, subject: TestKey, predecessor: TestKey | null, id: string) => {
+      const text = canonicalizeJson(payload);
+      return {
+        id,
+        kind: payload['typ'] as string,
+        payload: text,
+        subjectSignature: spell(subject, `${DOMAIN}:${text}`),
+        predecessorSignature: predecessor === null ? null : spell(predecessor, `${DOMAIN}:${text}`),
+      };
+    };
+    const history: FederationKeyHistoryDocument = {
+      hubId: HUB,
+      statementDomain: DOMAIN,
+      statements: [
+        statementOf({ typ: 'genesis', hubId: HUB, subject: { publicKey: old.publicKey, spkiSha256: digestOf(old), activatedAt: null } }, old, null, 's1'),
+        statementOf({
+          typ: 'succession',
+          hubId: HUB,
+          subject: { publicKey: next.publicKey, spkiSha256: digestOf(next), activatedAt: HANDOVER },
+          predecessor: { publicKey: old.publicKey, spkiSha256: digestOf(old), retiredAt: HANDOVER },
+        }, next, old, 's2'),
+      ],
+    };
+
+    it('links an Ed25519 key to its ML-DSA-87 successor: the old half signs in hex, the new in base64url', () => {
+      const keys = buildFederationKeyRegistry([{ hubId: HUB, publicKey: next.publicKey, history }]).get(HUB)!;
+      expect(keys.map((k) => k.publicKey).toSorted()).toEqual([old.publicKey, next.publicKey].toSorted());
+      expect(keys.find((k) => k.publicKey === old.publicKey)).toMatchObject({ retiredAt: HANDOVER });
+    });
+
+    it('verifies a hex-signed message from before the handover under the pin on the new key', () => {
+      const wire = sealed(old, body, { senderHubId: HUB, timestamp: '2026-11-20T00:00:00.000Z' });
+      wire.signature = spell(old, federationSignInput(wire));
+      const r = verifyAuditExport(exportWithWire(vault, AT, projection(wire, { peerHubId: HUB })), {
+        federationKeys: [{ hubId: HUB, publicKey: next.publicKey, history }],
+      });
+      expect(r.valid).toBe(true);
+      expect(r.federationWire).toMatchObject({ verified: 1 });
+    });
+
+    it('refuses a history whose ML-DSA-87 half is spelled in hex', () => {
+      const altered = structuredClone(history) as { statements: Array<{ subjectSignature: string }> };
+      altered.statements[1]!.subjectSignature = Buffer.from(altered.statements[1]!.subjectSignature, 'base64url').toString('hex');
+      expect(() => buildFederationKeyRegistry([{ hubId: HUB, publicKey: next.publicKey, history: altered as unknown as FederationKeyHistoryDocument }]))
+        .toThrow(/subjectSignature does not verify/);
+    });
   });
 });

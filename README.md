@@ -469,8 +469,10 @@ peer signed it, the peer's registered key, the hub ids, the body hash, the
 timestamp, the nonce and the signature. Every sealed message is held to its
 body hash and to the entry that carries it (`federation_wire` in
 `optionalChecks`, `applied` once one was seen). Pass the peer's federation key,
-as its operator gives it (base64 SPKI DER or base64 of the raw 32 bytes), to
-also re-verify the peer's signature:
+as its operator gives it, to also re-verify the peer's signature. A federation
+key is ML-DSA-87 or ES384, as base64 SPKI DER. A Server before 4.0.0 held an
+Ed25519 key, which is taken as base64 SPKI DER or base64 of the raw 32 bytes,
+so the messages it sealed still verify:
 
 ```ts
 import { verifyAuditExport } from '@agledger/verify-core';
@@ -518,6 +520,13 @@ neither predecessor setting: a second entry for the hub pins it, and it is
 trusted on its own. A history that is another hub's, carries a statement that
 does not verify, or lists none of the keys pinned for its hub throws
 `TypeError` before anything is verified. Federation key histories need a Server 2.2 or later on the peer.
+
+The signature's algorithm is the key's. Under ML-DSA-87 or ES384 it is
+base64url without padding, at exactly the algorithm's length (4627 bytes, or
+the 96-byte `r||s` of ES384 with low S); under an Ed25519 key it is 128 hex
+characters. Any other spelling fails, as it does on the Server. A key history
+can cross algorithms: each half of a succession is signed in its own key's
+form.
 
 A sealed signature that does not verify, a sealed key that is not the one
 supplied for that hub, a body that no longer hashes to what was signed, or an

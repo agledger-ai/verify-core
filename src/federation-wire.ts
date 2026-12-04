@@ -15,7 +15,11 @@
  *
  *   bodyHash  = sha256 hex over the RFC 8785 (JCS) canonical JSON of `body`
  *   signInput = `<scheme>:<recipientHubId>:<method>:<path>:<bodyHash>:<timestamp>:<nonce>`
- *   verify `signature` (hex Ed25519) over the UTF-8 sign-input under `senderPublicKey`
+ *   verify `signature` over the UTF-8 sign-input under `senderPublicKey`
+ *
+ * The algorithm is the key's own: ML-DSA-87 or ES384, the signature base64url
+ * without padding, or Ed25519 with a hex signature on a message a Server
+ * before 4.0.0 sealed.
  *
  * then the entry's own fields against the body it sealed (the state the entry
  * projects is the state the body carried, and so on). Entries from before the
@@ -24,7 +28,7 @@
  */
 import { createHash } from 'node:crypto';
 import { rfc3339Ms } from './instant.js';
-import { algorithmByName, runtimeCanCompute, verifyEd25519Bytes } from './primitives.js';
+import { declaredKeyAlgorithm, resolveKeyAlgorithm, runtimeCanCompute, verifySignatureBytes, type KeyAlgorithm } from './primitives.js';
 
 export const FEDERATION_WIRE_SCHEME = 'agledger.federation.v2';
 
@@ -32,7 +36,7 @@ export const FEDERATION_WIRE_SCHEME = 'agledger.federation.v2';
 export interface FederationWire {
   scheme: string;
   senderHubId: string;
-  /** The sender's Ed25519 key as registered at handshake: base64 SPKI DER, or base64 of the raw 32 bytes. */
+  /** The sender's federation key as registered at handshake: base64 SPKI DER (ML-DSA-87, ES384, or Ed25519 before Server 4.0.0, which also stored the raw 32 bytes). */
   senderPublicKey: string;
   recipientHubId: string;
   method: string;
@@ -41,7 +45,7 @@ export interface FederationWire {
   bodyHash: string;
   timestamp: string;
   nonce: string;
-  /** Hex Ed25519 signature over the sign-input. */
+  /** The signature over the sign-input: base64url without padding (ML-DSA-87, ES384 as low-S r||s), or 128 hex characters under an Ed25519 key. */
   signature: string;
   /** The request body as received, the bytes `bodyHash` covers. */
   body: Record<string, unknown>;
@@ -116,11 +120,29 @@ export interface FederationKeyEntry {
 /** The 12-byte SPKI prefix of an Ed25519 key: SEQUENCE { AlgorithmIdentifier(id-Ed25519), BIT STRING }. */
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
+/** The algorithms a federation key signs messages with. Ed25519 signed them before Server 4.0.0. */
+const FEDERATION_ALGORITHMS: ReadonlySet<string> = new Set(['ML-DSA-87', 'ES384', 'Ed25519']);
+
+/** The order of P-384, for the low-S form an ES384 federation signature takes. */
+const P384_ORDER = BigInt('0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973');
+
 /**
- * A federation key as base64 SPKI DER, from either form the Server's peer
- * table holds: SPKI DER, or the raw 32-byte key. Returns null for anything
- * that is neither (so a caller refuses it by name rather than verifying
- * nothing under it).
+ * The federation algorithm a base64 SPKI DER key is for, or null. Read from
+ * the key's structure first, so an ML-DSA or Ed25519 key reads as itself on a
+ * host that cannot load it.
+ */
+function federationKeyAlgorithm(spkiBase64: string): KeyAlgorithm | null {
+  const declared = declaredKeyAlgorithm(Buffer.from(spkiBase64, 'base64'));
+  const alg = declared ?? resolveKeyAlgorithm(spkiBase64);
+  return typeof alg === 'object' && FEDERATION_ALGORITHMS.has(alg.name) ? alg : null;
+}
+
+/**
+ * A federation key as base64 SPKI DER: an ML-DSA-87 or ES384 key as it is,
+ * and an Ed25519 key (a Server before 4.0.0) from either form that Server's
+ * peer table held, SPKI DER or the raw 32-byte key. Returns null for anything
+ * else (so a caller refuses it by name rather than verifying nothing under
+ * it).
  */
 export function normalizeFederationKey(publicKeyBase64: string): string | null {
   if (typeof publicKeyBase64 !== 'string' || publicKeyBase64.length === 0) return null;
@@ -131,8 +153,39 @@ export function normalizeFederationKey(publicKeyBase64: string): string | null {
     return null;
   }
   if (bytes.length === 32) return Buffer.concat([ED25519_SPKI_PREFIX, bytes]).toString('base64');
-  if (bytes.length === 44 && bytes.subarray(0, 12).equals(ED25519_SPKI_PREFIX)) return bytes.toString('base64');
-  return null;
+  const spki = bytes.toString('base64');
+  return federationKeyAlgorithm(spki) === null ? null : spki;
+}
+
+/**
+ * The bytes of a federation signature in the one spelling its key's algorithm
+ * takes, else null: 128 hex characters under an Ed25519 key; under ML-DSA-87
+ * or ES384, base64url without padding that decodes to exactly the algorithm's
+ * length and encodes back to the same characters, and for ES384 the low-S
+ * form of r||s.
+ */
+function federationSignatureBytes(alg: KeyAlgorithm, signature: string): Uint8Array | null {
+  if (typeof signature !== 'string') return null;
+  if (alg.name === 'Ed25519') return HEX_SIG.test(signature) ? Buffer.from(signature, 'hex') : null;
+  if (signature.length !== Math.ceil((alg.signatureLength * 4) / 3)) return null;
+  const bytes = Buffer.from(signature, 'base64url');
+  if (bytes.length !== alg.signatureLength || bytes.toString('base64url') !== signature) return null;
+  if (alg.name === 'ES384' && BigInt(`0x${bytes.subarray(bytes.length / 2).toString('hex')}`) > P384_ORDER / 2n) return null;
+  return bytes;
+}
+
+/** How a signature under `alg` is spelled, for a failure line. */
+function signatureSpelling(alg: KeyAlgorithm): string {
+  return alg.name === 'Ed25519'
+    ? '64 bytes of hex'
+    : `${alg.signatureLength} bytes of base64url without padding${alg.name === 'ES384' ? ', r||s with low S' : ''}`;
+}
+
+/** Why this host cannot compute `alg`, for a line that says nothing was verified. */
+function cannotCompute(alg: KeyAlgorithm): string {
+  return alg.name === 'Ed25519'
+    ? 'this host cannot compute Ed25519 (an active OpenSSL FIPS provider carries no EdDSA)'
+    : `this host cannot compute ${alg.name}`;
 }
 
 const INSTANT_US = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -163,16 +216,21 @@ function keyRef(value: unknown, extra: string): (KeyRef & Record<string, unknown
   return value as KeyRef & Record<string, unknown>;
 }
 
-function verifyStatementSignature(publicKey: string, signature: string, payload: string): boolean {
-  if (!HEX_SIG.test(signature)) return false;
-  return verifyEd25519Bytes(publicKey, Buffer.from(`${FEDERATION_KEY_STATEMENT_DOMAIN}:${payload}`, 'utf8'), Buffer.from(signature, 'hex'));
+function verifyStatementSignature(publicKey: string, signature: string, payload: string, hubId: string): boolean {
+  const alg = federationKeyAlgorithm(publicKey);
+  if (alg === null) return false;
+  if (!runtimeCanCompute(alg)) {
+    throw new TypeError(`The federation key history for hub ${hubId} cannot be checked: ${cannotCompute(alg)}.`);
+  }
+  const bytes = federationSignatureBytes(alg, signature);
+  return bytes !== null && verifySignatureBytes(publicKey, Buffer.from(`${FEDERATION_KEY_STATEMENT_DOMAIN}:${payload}`, 'utf8'), bytes);
 }
 
 /**
  * The payload of one served key statement when it holds as the Server holds
  * it, else why not. Holds: the payload is its own JCS form with only the
  * statement fields, names `hubId`, its `typ` is the statement's `kind`, the
- * keys are Ed25519 SPKI DER matching their digests, the instants are
+ * keys are federation keys as SPKI DER matching their digests, the instants are
  * microsecond RFC 3339, a succession hands over at the instant its subject
  * takes over and carries the predecessor's signature, a genesis carries none,
  * and every signature verifies.
@@ -192,13 +250,13 @@ function verifyKeyStatement(stmt: FederationKeyHistoryStatement, hubId: string):
   if (stmt.kind !== typ) return `its kind ${JSON.stringify(stmt.kind)} is not its payload's typ ${typ}`;
   if (parsed.hubId !== hubId) return `it names hub ${JSON.stringify(parsed.hubId)}`;
   const subject = keyRef(parsed.subject, 'activatedAt');
-  if (subject === null) return 'its subject is not an Ed25519 key with its digest';
+  if (subject === null) return 'its subject is not a federation key with its digest';
   const activatedAt = subject.activatedAt;
   if (!(activatedAt === null || (typeof activatedAt === 'string' && INSTANT_US.test(activatedAt)))) return 'its subject.activatedAt is not a microsecond RFC 3339 instant or null';
   let predecessor: StatementPayload['predecessor'];
   if (parsed.predecessor !== undefined) {
     const pred = keyRef(parsed.predecessor, 'retiredAt');
-    if (pred === null) return 'its predecessor is not an Ed25519 key with its digest';
+    if (pred === null) return 'its predecessor is not a federation key with its digest';
     if (typeof pred.retiredAt !== 'string' || pred.retiredAt !== activatedAt) return 'its predecessor.retiredAt is not its subject.activatedAt';
     if (pred.spkiSha256 === subject.spkiSha256) return 'it names one key as its own predecessor';
     predecessor = { publicKey: pred.publicKey, spkiSha256: pred.spkiSha256, retiredAt: pred.retiredAt };
@@ -206,9 +264,9 @@ function verifyKeyStatement(stmt: FederationKeyHistoryStatement, hubId: string):
     return 'it activates a key at a signed instant without naming a predecessor';
   }
   if (typ === 'succession' && predecessor === undefined) return 'it is a succession with no predecessor';
-  if (!verifyStatementSignature(subject.publicKey, String(stmt.subjectSignature), stmt.payload)) return 'its subjectSignature does not verify under its subject key';
+  if (!verifyStatementSignature(subject.publicKey, String(stmt.subjectSignature), stmt.payload, hubId)) return 'its subjectSignature does not verify under its subject key';
   if (typ === 'succession') {
-    if (typeof stmt.predecessorSignature !== 'string' || predecessor === undefined || !verifyStatementSignature(predecessor.publicKey, stmt.predecessorSignature, stmt.payload)) {
+    if (typeof stmt.predecessorSignature !== 'string' || predecessor === undefined || !verifyStatementSignature(predecessor.publicKey, stmt.predecessorSignature, stmt.payload, hubId)) {
       return 'its predecessorSignature does not verify under its predecessor key';
     }
   } else if (stmt.predecessorSignature !== null && stmt.predecessorSignature !== undefined) {
@@ -233,10 +291,6 @@ function trustedKeysFromHistory(
   pins: ReadonlyArray<{ spki: string; label: string }>,
   histories: ReadonlyArray<{ doc: FederationKeyHistoryDocument; label: string }>,
 ): FederationTrustedKey[] {
-  const ed25519 = algorithmByName('Ed25519');
-  if (ed25519 === null || !runtimeCanCompute(ed25519)) {
-    throw new TypeError(`The federation key history for hub ${hubId} cannot be checked: this host cannot compute Ed25519 (an active OpenSSL FIPS provider carries no EdDSA).`);
-  }
   const statements: StatementPayload[] = [];
   const seenIds = new Set<string>();
   for (const { doc, label } of histories) {
@@ -319,7 +373,7 @@ function trustedKeysFromHistory(
 /**
  * Build the registry from `{ [hubId]: publicKey }` or
  * `[{ hubId, publicKey, history? }]`. Throws `TypeError` naming the entry on
- * any key that is not an Ed25519 key in one of the two forms, and on a history
+ * any key that is not a federation key, and on a history
  * that is another hub's, carries a statement that does not verify, or lists
  * none of the keys pinned for its hub, so a bad input is refused before any verification
  * runs rather than reported as a signature failure.
@@ -345,7 +399,7 @@ export function buildFederationKeyRegistry(
     if (hubId.length === 0) throw new TypeError(`${label} names no hubId.`);
     const spki = typeof key === 'string' ? normalizeFederationKey(key) : null;
     if (spki === null) {
-      throw new TypeError(`${label} is not an Ed25519 public key (base64 SPKI DER, or base64 of the raw 32 bytes).`);
+      throw new TypeError(`${label} is not a federation public key: ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key of a Server before 4.0.0 (base64 SPKI DER, or base64 of the raw 32 bytes).`);
     }
     const hub = byHub.get(hubId) ?? { pins: [], histories: [] };
     hub.pins.push({ spki, label });
@@ -426,7 +480,7 @@ export type FederationWireOutcome =
   /** No key was supplied for `senderHubId`; the hash and the entry's fields hold, the signature was not checked. */
   | { outcome: 'unchecked' }
   | { outcome: 'invalid'; detail: string }
-  /** A key was supplied but this host cannot compute Ed25519. */
+  /** A key was supplied but this host cannot compute its algorithm. */
   | { outcome: 'unsupported'; detail: string };
 
 /**
@@ -607,20 +661,18 @@ export function checkFederationWire(
       };
     }
   }
-  const ed25519 = algorithmByName('Ed25519');
-  if (ed25519 === null || !runtimeCanCompute(ed25519)) {
-    return { outcome: 'unsupported', detail: `Sealed message from ${wire.senderHubId} could not be checked: this host cannot compute Ed25519 (an active OpenSSL FIPS provider carries no EdDSA). Not verified, and not tamper evidence.` };
+  const alg = federationKeyAlgorithm(key.publicKey);
+  if (alg === null) {
+    return { outcome: 'invalid', detail: `The federation key supplied for ${wire.senderHubId} is not an ML-DSA-87, ES384 or Ed25519 key.` };
   }
-  let signature: Buffer;
-  try {
-    signature = Buffer.from(wire.signature, 'hex');
-  } catch {
-    signature = Buffer.alloc(0);
+  if (!runtimeCanCompute(alg)) {
+    return { outcome: 'unsupported', detail: `Sealed message from ${wire.senderHubId} could not be checked: ${cannotCompute(alg)}. Not verified, and not tamper evidence.` };
   }
-  if (signature.length !== 64 || !/^[0-9a-f]{128}$/i.test(wire.signature)) {
-    return { outcome: 'invalid', detail: `Sealed signature from ${wire.senderHubId} is not 64 bytes of hex.` };
+  const signature = federationSignatureBytes(alg, wire.signature);
+  if (signature === null) {
+    return { outcome: 'invalid', detail: `Sealed signature from ${wire.senderHubId} is not ${signatureSpelling(alg)}, the form a signature under its ${alg.name} federation key takes.` };
   }
-  const ok = verifyEd25519Bytes(key.publicKey, Buffer.from(federationSignInput(wire), 'utf8'), signature);
+  const ok = verifySignatureBytes(key.publicKey, Buffer.from(federationSignInput(wire), 'utf8'), signature);
   if (!ok) {
     return { outcome: 'invalid', detail: `Sealed signature from ${wire.senderHubId} does not verify under that hub's federation key over the sign-input the entry seals.` };
   }
