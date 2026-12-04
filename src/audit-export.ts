@@ -41,7 +41,7 @@ import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
-import { decodeCoseSign1, decodePredicate, isVerifyingAsIfHostComputed, uncomputableAlgorithms, verifyAsIfHostComputed, type AgentPublicKeyJwk, type Uncomputable } from './primitives.js';
+import { decodeCoseSign1, decodePredicate, anchorAlgorithms, hasComputableAnchor, isVerifyingAsIfHostComputed, uncomputableAlgorithms, verifyAsIfHostComputed, type AgentPublicKeyJwk, type Uncomputable } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
 import {
   type CheckpointEvidenceInput,
@@ -789,12 +789,19 @@ export function verifyAuditExport(
     ...(agentKeys?.values() ?? []),
     ...[...(federationKeys?.values() ?? [])].flatMap((list) => list.map((k) => k.publicKey)),
   ]);
+  // Under a pin this host can compute, a key is trusted only through
+  // signatures this host computed: the rerun assumes no key statement.
+  const anchorKeys = (): string[] => [
+    ...[...keys.values()].map((k) => k.spkiBase64),
+    ...trustKeysOf(exportData, options).map((k) => k.publicKey),
+  ];
+  const computableAnchor = (): boolean => hasComputableAnchor(options.trustAnchors ?? [], anchorKeys());
   // A counterfactual rerun (see verifyAsIfHostComputed) reads only `valid`,
   // so it takes no verdict of its own and runs no rerun of its own.
   const verdict: Verdict = isVerifyingAsIfHostComputed()
     ? (valid ? 'unanchored' : 'failed')
     : unverifiableVerdict(
-      { valid, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => verifyAsIfHostComputed(() => verifyAuditExport(exportData, given).valid) },
+      { valid, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => verifyAsIfHostComputed(() => verifyAuditExport(exportData, given).valid, { statements: !computableAnchor() }) },
       () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
         const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
         return verifyAuditExport(exportData, unpinned).valid;
@@ -804,6 +811,11 @@ export function verifyAuditExport(
     count: uncomputableCount,
     algorithms,
     consequences: verdict === 'unverifiable' ? [...new Set(failureCodes.filter((c) => c !== UNSUPPORTED))] : [],
+    ...(verdict === 'unverifiable'
+      ? computableAnchor()
+        ? { assumed: 'data' as const }
+        : { assumed: 'data-and-key-statements' as const, anchorAlgorithms: anchorAlgorithms(options.trustAnchors ?? [], anchorKeys()) }
+      : {}),
   };
   // On a failed result the break named is the first one that is not a check
   // this host or build could not compute; those are summed up in

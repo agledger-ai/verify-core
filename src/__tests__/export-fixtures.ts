@@ -27,8 +27,9 @@ const ECDSA: Partial<Record<TestKey['alg'], { alg: number; digest: string }>> = 
 export function resignedUnder(
   keyOf: TestKey | ((index: number) => TestKey),
   editStatement?: (index: number, statement: Record<string, unknown>) => void,
+  base: RecordAuditExportInput = load('valid.json'),
 ): RecordAuditExportInput {
-  const exp = load('valid.json');
+  const exp = base;
   let prev: Buffer | null = null;
   for (const [i, e] of exp.entries.entries()) {
     const key = typeof keyOf === 'function' ? keyOf(i) : keyOf;
@@ -44,6 +45,7 @@ export function resignedUnder(
     header.set(4, Uint8Array.from(Buffer.from(key.kid, 'hex')));
     const ecdsa = ECDSA[key.alg];
     if (ecdsa !== undefined) header.set(1, ecdsa.alg);
+    (header.get(-65537) as Map<number, unknown>).set(1, e.chainPosition);
     (header.get(-65537) as Map<number, unknown>).set(2, prev === null ? null : Uint8Array.from(prev));
     const prot = cborEncode(header, rfc8949EncodeOptions);
     const tbs = cborEncode(['Signature1', prot, new Uint8Array(0), payload], rfc8949EncodeOptions);
@@ -121,4 +123,73 @@ export function ed25519HistoryEs384Successor(
     [es384.kid]: [published(succ, '2026-09-02T00:00:00.000100Z')],
   };
   return { exp, pin: `sha256:${es384.digest}`, edPin: `sha256:${ed25519.digest}`, ed25519, es384 };
+}
+
+/**
+ * A Server that moved from Ed25519 to ES384 and writes under ES384 (the
+ * genuine record), and what the holder of database access alone, with no key
+ * of the Server's, can make of it: entries re-signed under an attacker's own
+ * ES384 key, with or without a forged succession admitting that key, whose
+ * Ed25519 endorsement is 64 random bytes and whose own half is valid.
+ */
+export function es384Forgeries(): {
+  genuine: RecordAuditExportInput;
+  rows: Record<string, RecordAuditExportInput>;
+  pin: string;
+  edPin: string;
+  ed25519: TestKey;
+  es384: TestKey;
+  attacker: TestKey;
+} {
+  const RETIRED = '2026-09-03T00:00:00.000000Z';
+  const g = ed25519HistoryEs384Successor({ retiredAt: RETIRED, entriesUnder: 'ES384' });
+  const attacker = makeKey('ES384');
+  const forger = { ...g.ed25519, opaque: true };
+  const forged = statement('succession', attacker, { endorser: forger, signers: [forger, attacker], activatedAt: T1 });
+  const meta = g.exp.exportMetadata;
+  const rebuild = (exp: RecordAuditExportInput, withSuccession: boolean): RecordAuditExportInput => {
+    const m = exp.exportMetadata;
+    for (const k of ['signingKeyWindows', 'signingKeyStatements', 'anchoredFrom'] as const) {
+      (m as Record<string, unknown>)[k] = structuredClone((meta as Record<string, unknown>)[k]);
+    }
+    delete m.checkpointEvidence;
+    m.signingPublicKeys = { ...meta.signingPublicKeys, [attacker.kid]: attacker.publicKey };
+    m.signingKeyWindows = { ...m.signingKeyWindows, [attacker.kid]: { activatedAt: ms(T1), retiredAt: null } };
+    if (withSuccession) {
+      m.signingKeyStatements = { ...m.signingKeyStatements, [attacker.kid]: [published(forged, '2026-09-02T00:00:00.000200Z')] };
+    }
+    m.totalEntries = exp.entries.length;
+    return exp;
+  };
+  const appended = (): RecordAuditExportInput => {
+    const base = load('valid.json');
+    const last = structuredClone(base.entries.at(-1)!);
+    last.chainPosition = base.entries.length + 1;
+    last.createdAt = '2026-12-03T08:11:45.000Z';
+    base.entries.push(last);
+    return resignedUnder((i) => (i === base.entries.length - 1 ? attacker : g.es384), undefined, base);
+  };
+  const invented = (): RecordAuditExportInput => {
+    const exp = resignedUnder(attacker, (_i, st) => {
+      const predicate = st['predicate'] as Record<string, unknown>;
+      predicate['payload'] = { ...(predicate['payload'] as Record<string, unknown>), invented: true };
+    });
+    for (const e of exp.entries) e.payload = { ...(e.payload as Record<string, unknown>), invented: true };
+    return exp;
+  };
+  return {
+    genuine: g.exp,
+    rows: {
+      'rewritten under the attacker key': rebuild(resignedUnder(attacker), false),
+      'rewritten, with a forged succession': rebuild(resignedUnder(attacker), true),
+      'an attacker entry appended, with a forged succession': rebuild(appended(), true),
+      'one entry rewritten, with a forged succession': rebuild(resignedUnder((i) => (i === 1 ? attacker : g.es384)), true),
+      'an invented record, with a forged succession': rebuild(invented(), true),
+    },
+    pin: g.pin,
+    edPin: g.edPin,
+    ed25519: g.ed25519,
+    es384: g.es384,
+    attacker,
+  };
 }

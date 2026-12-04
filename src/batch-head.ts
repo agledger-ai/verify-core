@@ -24,7 +24,7 @@ import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from
 import { BATCH_HEAD_CTY, BATCH_LEAF_FORMAT, type BatchHeadRegistry, type BatchHeadVerdict } from './batch.js';
 import { distrustAccounts, placeInKeyWindow, type KeyRegistry } from './chain.js';
 import { STATEMENT_COSE_ALG, decodeSign1, sigStructure } from './key-statements.js';
-import { describeUnsupportedAlgorithm, resolveKeyAlgorithmOrHostRefused, runtimeCanCompute, verifySignatureBytes } from './primitives.js';
+import { describeUnsupportedAlgorithm, resolveKeyAlgorithmOrHostRefused, runtimeCanCompute, signatureShape, verifySignatureBytes } from './primitives.js';
 
 /** A batch head as an artifact carries it. */
 export interface BatchHeadInput {
@@ -111,9 +111,6 @@ export function judgeBatchHead(head: BatchHeadInput, keys: KeyRegistry): BatchHe
   const key = keys.get(signingKeyId);
   if (!key) return verdict('invalid', `No public key is available for batch head ${id}'s signing key ${signingKeyId}.`, payload);
   const withKey = (state: BatchHeadVerdict['state'], detail: string): BatchHeadVerdict => ({ ...verdict(state, detail, payload), keySource: key.source });
-  if (key.trust === 'undecided') {
-    return withKey('unsupported', `Batch head ${id}'s key ${signingKeyId} is linked to a pinned anchor only through a key statement signed under an algorithm this host cannot compute, and ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
-  }
   // A key whose bytes declare Ed25519 or ML-DSA and that this host refused to
   // load is a host refusal, as it is for an entry's key, not a malformed key.
   const algorithm = resolveKeyAlgorithmOrHostRefused(key.spkiBase64);
@@ -124,13 +121,24 @@ export function judgeBatchHead(head: BatchHeadInput, keys: KeyRegistry): BatchHe
   if (typeof key.algorithm === 'string' && key.algorithm.toLowerCase() !== algorithm.name.toLowerCase()) {
     return withKey('invalid', `The key registry declares algorithm=${key.algorithm} for key ${signingKeyId}, but the key material is ${algorithm.name}.`);
   }
-  // Before the alg label: a key this build or host cannot compute is not
-  // verified, and that is not tamper evidence, whatever label its head carries.
-  if (!algorithm.verifiable || !runtimeCanCompute(algorithm)) {
+  // Before the alg label: a key this build cannot compute is not verified,
+  // and that is not tamper evidence, whatever label its head carries.
+  if (!algorithm.verifiable) {
     return withKey('unsupported', `Batch head ${id}'s key ${signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
   }
+  // Checks that need no computation run before this host's capability or the
+  // key's undecided trust is asked, so they read the same on every host.
   if (sign1.alg !== STATEMENT_COSE_ALG[algorithm.name]) {
     return withKey('invalid', `Batch head ${id}'s protected-header alg is not the one key ${signingKeyId} (${algorithm.name}) signs under.`);
+  }
+  if (signatureShape(algorithm, sign1.signature) !== 'signature') {
+    return withKey('invalid', `Batch head ${id}'s signature is not a signature under key ${signingKeyId} (${algorithm.name}): all zero, or not ${algorithm.signatureLength} bytes.`);
+  }
+  if (key.trust === 'undecided') {
+    return withKey('unsupported', `Batch head ${id}'s key ${signingKeyId} is linked to a pinned anchor only through a key statement signed under an algorithm this host cannot compute, and ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
+  }
+  if (!runtimeCanCompute(algorithm)) {
+    return withKey('unsupported', `Batch head ${id}'s key ${signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`);
   }
   // The distrust entry accounts for a head its key signed before a trusted
   // key retired it; the signature below still has to verify.
@@ -146,8 +154,7 @@ export function judgeBatchHead(head: BatchHeadInput, keys: KeyRegistry): BatchHe
       return withKey('invalid', 'detail' in placed ? placed.detail : `Batch head ${id} was written outside key ${signingKeyId}'s window.`);
     }
   }
-  if (sign1.signature.length === 0 || sign1.signature.every((b) => b === 0)
-    || !verifySignatureBytes(key.spkiBase64, sigStructure(sign1.protectedBstr, sign1.payloadBstr), sign1.signature)) {
+  if (!verifySignatureBytes(key.spkiBase64, sigStructure(sign1.protectedBstr, sign1.payloadBstr), sign1.signature)) {
     return withKey('invalid', `Batch head ${id}'s signature does not verify under key ${signingKeyId}.`);
   }
   return accounted

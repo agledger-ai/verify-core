@@ -157,6 +157,8 @@ export {
   uncomputableNote,
   verifyAsIfHostComputed,
   isVerifyingAsIfHostComputed,
+  hasComputableAnchor,
+  anchorAlgorithms,
   unverifiableDetail,
   decodeCoseSign1,
   verifyCoseSign1,

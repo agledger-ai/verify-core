@@ -68,14 +68,20 @@ describe('a history seal whose ML-DSA key this host cannot load', () => {
     expect(judged.detail).toMatch(/not an ML-DSA key/);
   });
 
-  it('the export pinned on the ML-DSA key, or on both, is unverifiable, and with an entry altered is failed', () => {
-    for (const both of [false, true]) {
-      const b = sealed();
-      const anchors = both ? [b.classical, b.pq] : [b.pq];
-      expect(verifyAuditExport(b.exp, { trustAnchors: anchors.map((k) => `sha256:${k.digest}`) }).verdict).toBe('unverifiable');
-    }
+  it('the export pinned on the ML-DSA key alone is unverifiable, with every key statement assumed, and with an entry altered is failed', () => {
     const b = sealed();
-    b.exp.entries[1]!.integrity.payloadHash = 'cc'.repeat(32);
-    expect(verifyAuditExport(b.exp, { trustAnchors: [`sha256:${b.pq.digest}`] }).verdict).toBe('failed');
+    const r = verifyAuditExport(b.exp, { trustAnchors: [`sha256:${b.pq.digest}`] });
+    expect(r.verdict).toBe('unverifiable');
+    expect(r.uncomputable).toMatchObject({ assumed: 'data-and-key-statements', anchorAlgorithms: ['ML-DSA-65'] });
+    const altered = sealed();
+    altered.exp.entries[1]!.integrity.payloadHash = 'cc'.repeat(32);
+    expect(verifyAuditExport(altered.exp, { trustAnchors: [`sha256:${altered.pq.digest}`] }).verdict).toBe('failed');
+  });
+
+  it('pinned on both keys, the Ed25519 pin is one this host computes: the closure the ML-DSA key signed is not assumed, and the result is failed', () => {
+    const b = sealed();
+    const r = verifyAuditExport(b.exp, { trustAnchors: [`sha256:${b.classical.digest}`, `sha256:${b.pq.digest}`] });
+    expect(r.verdict).toBe('failed');
+    expect(r.brokenAt?.code).toBe('KEY_CLOSURE_INVALID');
   });
 });

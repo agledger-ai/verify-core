@@ -52,6 +52,7 @@ import {
   resolveKeyAlgorithmOrHostRefused,
   rfc9162LeafHash,
   runtimeCanCompute,
+  signatureShape,
   verifyRfc9162Inclusion,
   verifySignatureBytes,
 } from './primitives.js';
@@ -222,17 +223,23 @@ export function judgeHistorySeal(seal: HistorySealInput, keys: KeyRegistry, trus
   if (typeof algorithm !== 'object' || !algorithm.name.startsWith('ML-DSA')) {
     return bad(`History seal ${id} is signed by ${signingKeyId}, which is not an ML-DSA key; only an ML-DSA signature seals what classical keys signed.`);
   }
+  // Checks that need no computation run before this host's capability or the
+  // key's undecided trust is asked, so they read the same on every host.
+  if (algorithm.verifiable) {
+    if (sign1.alg !== STATEMENT_COSE_ALG[algorithm.name]) return bad(`History seal ${id}'s protected-header alg is not the one key ${signingKeyId} (${algorithm.name}) signs under.`);
+    if (signatureShape(algorithm, sign1.signature) !== 'signature') {
+      return bad(`History seal ${id}'s signature is not a signature under key ${signingKeyId} (${algorithm.name}): all zero, or not ${algorithm.signatureLength} bytes.`);
+    }
+  }
   if (key.trust === 'undecided' || !algorithm.verifiable || !runtimeCanCompute(algorithm)) {
     return verdict('unsupported', `History seal ${id}'s key ${signingKeyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}`, payload);
   }
   if (key.trust !== 'anchored') return bad(`History seal ${id}'s key ${signingKeyId} is not linked by any signed key statement to a pinned trust anchor.`);
-  if (sign1.alg !== STATEMENT_COSE_ALG[algorithm.name]) return bad(`History seal ${id}'s protected-header alg is not the one key ${signingKeyId} (${algorithm.name}) signs under.`);
   const placed = placeInKeyWindow(key, seal.createdAt, `History seal ${id}`);
   if (placed.placement !== 'inside') {
     return bad('detail' in placed ? placed.detail : `History seal ${id} was written outside key ${signingKeyId}'s window.`);
   }
-  if (sign1.signature.length === 0 || sign1.signature.every((b) => b === 0)
-    || !verifySignatureBytes(key.spkiBase64, sigStructure(sign1.protectedBstr, sign1.payloadBstr), sign1.signature)) {
+  if (!verifySignatureBytes(key.spkiBase64, sigStructure(sign1.protectedBstr, sign1.payloadBstr), sign1.signature)) {
     return bad(`History seal ${id}'s signature does not verify under key ${signingKeyId}.`);
   }
   return verdict('ok', `History seal ${id} verifies under key ${signingKeyId} and seals what ${payload.subject.kid} signed until ${payload.subject.retiredAt}.`, payload);

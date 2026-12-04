@@ -201,7 +201,7 @@ export function resolveKeyAlgorithm(
   // Inside verifyAsIfHostComputed, a key this host refused to load resolves to
   // the algorithm its bytes declare (Ed25519 or ML-DSA, by structure). Never
   // cached: the cache holds only what the host itself answered.
-  if (resolved === 'unparseable' && assumeHostRefusedVerified) return runtimeRefusedKey(publicKeyBase64) ?? resolved;
+  if (resolved === 'unparseable' && assumingHostRefusals()) return runtimeRefusedKey(publicKeyBase64) ?? resolved;
   return resolved;
 }
 
@@ -323,7 +323,7 @@ function dispatchVerify(
   // Inside verifyAsIfHostComputed, a check this host refused (its known-answer
   // test already ran and failed) reads as verified. The known-answer test
   // itself never lands here: it runs only while the cache holds no answer.
-  if (assumeHostRefusedVerified && keyAlg.verifiable && RUNTIME_SUPPORT_CACHE.get(keyAlg) === false) return true;
+  if (assumingHostRefusals() && keyAlg.verifiable && RUNTIME_SUPPORT_CACHE.get(keyAlg) === false) return true;
   if (!isOneDerElement(Buffer.from(publicKeyBase64, 'base64'))) return false;
   const keyObj = createPublicKey({
     key: Buffer.from(publicKeyBase64, 'base64'),
@@ -428,7 +428,7 @@ const RUNTIME_SUPPORT_CACHE = new Map<KeyAlgorithm, boolean>();
  */
 export function runtimeCanCompute(keyAlg: KeyAlgorithm): boolean {
   if (hostComputes(keyAlg)) return true;
-  return assumeHostRefusedVerified && keyAlg.verifiable && ALGORITHM_KATS.has(keyAlg);
+  return assumingHostRefusals() && keyAlg.verifiable && ALGORITHM_KATS.has(keyAlg);
 }
 
 /**
@@ -501,6 +501,17 @@ function describeRuntimeRefusal(keyAlg: KeyAlgorithm): string {
 }
 
 /** Why the host refused `name`, as the clause that ends the refusal sentence. */
+/**
+ * What a signature's bytes are under `keyAlg`, before anything is computed:
+ * the all-zero sentinel of the algorithm's length, a length no signature
+ * under it has, or a candidate signature. Read the same on every host, so a
+ * site asks it before asking whether this host computes the algorithm.
+ */
+export function signatureShape(keyAlg: KeyAlgorithm, signature: Uint8Array): 'zero' | 'wrong-length' | 'signature' {
+  if (signature.length !== keyAlg.signatureLength) return 'wrong-length';
+  return signature.every((b) => b === 0) ? 'zero' : 'signature';
+}
+
 function runtimeRefusalCause(name: string): string {
   // The FIPS clause names a missing EdDSA implementation, so it belongs only
   // to EdDSA. A FIPS provider carries ECDSA P-256 quite happily, and telling
@@ -508,7 +519,9 @@ function runtimeRefusalCause(name: string): string {
   return isFipsActive() && name === 'Ed25519'
     ? ' because the OpenSSL FIPS provider is active, and it carries no EdDSA.'
     : name.startsWith('ML-DSA-')
-      ? ', most likely because this Node.js build predates ML-DSA support (upgrade Node.js).'
+      ? isFipsActive()
+        ? ' because the OpenSSL FIPS provider active on this host did not compute it.'
+        : ', most likely because this Node.js build predates ML-DSA support (upgrade Node.js).'
       : '.';
 }
 
@@ -542,6 +555,23 @@ export interface Uncomputable {
    * fails. Empty on any other verdict.
    */
   consequences: string[];
+  /**
+   * On an `unverifiable` result, what the rerun behind it assumed verified.
+   * `data`: a trust anchor this host computes was given, so every key was
+   * trusted through signatures this host computed, and only signatures over
+   * data that this host refused were assumed. `data-and-key-statements`: no
+   * such anchor, so the key statements this host could not check were
+   * assumed too, and the result is the same for an artifact and a forgery of
+   * it; nothing about its keys was established here. Absent on any other
+   * verdict.
+   */
+  assumed?: 'data' | 'data-and-key-statements';
+  /**
+   * With `assumed: 'data-and-key-statements'`, the algorithms of the trust
+   * anchors given that name a key here; empty when none was given or none
+   * names a key here.
+   */
+  anchorAlgorithms?: string[];
 }
 
 /**
@@ -565,10 +595,22 @@ export function uncomputableAlgorithm(publicKeyBase64: string): UncomputableAlgo
  * which is sound because every verifier in this package, and in
  * `@agledger/verify`, is synchronous: nothing else runs while it is set.
  */
-let assumeHostRefusedVerified = false;
+let rerun: { statements: boolean } | null = null;
 
 /**
- * Run `run` as though every signature check this host refused under an
+ * Set while a key statement's signature is judged (see {@link judgingKeyStatements}).
+ * Inside a rerun that does not assume key statements, the host's refusals are
+ * not assumed there.
+ */
+let judgingStatements = false;
+
+/** Whether a check this host refused counts as verified right here. */
+function assumingHostRefusals(): boolean {
+  return rerun !== null && (rerun.statements || !judgingStatements);
+}
+
+/**
+ * Run `run` as though the signature checks this host refused under an
  * algorithm this build supports had verified, and return what it returns.
  * The counterfactual behind the `unverifiable` verdict (see
  * `unverifiableVerdict`): a result is unverifiable only when the same input,
@@ -581,24 +623,85 @@ let assumeHostRefusedVerified = false;
  * compute still cannot be computed, a signature that was checked and did not
  * verify still does not, and hash, link and count checks run as they are.
  *
+ * With `statements: false`, a refused check over a key statement (a vault
+ * key's genesis, succession or closure, a federation key's history) is not
+ * assumed: it reads exactly as it does outside, so no key reaches trust
+ * through a signature this host did not compute. That is the rerun for a run
+ * with a trust anchor this host can compute (see `hasComputableAnchor`).
+ *
  * For verifiers built on this package. `run` must be synchronous; the
  * assumption is withdrawn when it returns or throws, and never outlives it. A
  * result read inside it is a counterfactual and must never be reported as a
  * verification.
  */
-export function verifyAsIfHostComputed<T>(run: () => T): T {
-  const outer = assumeHostRefusedVerified;
-  assumeHostRefusedVerified = true;
+export function verifyAsIfHostComputed<T>(run: () => T, options: { statements: boolean } = { statements: true }): T {
+  const outer = rerun;
+  rerun = { statements: options.statements };
   try {
     return run();
   } finally {
-    assumeHostRefusedVerified = outer;
+    rerun = outer;
   }
 }
 
 /** Whether the caller is inside {@link verifyAsIfHostComputed}. */
 export function isVerifyingAsIfHostComputed(): boolean {
-  return assumeHostRefusedVerified;
+  return rerun !== null;
+}
+
+/**
+ * Run `run`, which judges key statement signatures, so that a rerun that does
+ * not assume key statements reads them as this host does. Every site that
+ * decides key trust from a signature runs inside it.
+ */
+export function judgingKeyStatements<T>(run: () => T): T {
+  const outer = judgingStatements;
+  judgingStatements = true;
+  try {
+    return run();
+  } finally {
+    judgingStatements = outer;
+  }
+}
+
+/** The keys among `publicKeys` (SPKI DER base64) whose digest is one of `anchors` (`sha256:<hex>` or bare hex). */
+function anchoredAmong(anchors: readonly string[], publicKeys: Iterable<string>): string[] {
+  const wanted = new Set(anchors.map((a) => a.toLowerCase().replace(/^sha256:/, '')));
+  const out = new Set<string>();
+  if (wanted.size === 0) return [];
+  for (const spki of publicKeys) {
+    if (wanted.has(hash('sha256', Buffer.from(spki, 'base64'), 'hex'))) out.add(spki);
+  }
+  return [...out];
+}
+
+/** The algorithm a key is, as this host reads it: a key it refused to load is the algorithm its bytes declare. */
+function hostAlgorithmOf(spki: string): KeyAlgorithm | null {
+  const keyAlg = resolveOnHost(spki);
+  if (typeof keyAlg === 'object') return keyAlg;
+  return keyAlg === 'unparseable' ? runtimeRefusedKey(spki) : null;
+}
+
+/**
+ * Whether one of `anchors` is the digest of one of `publicKeys` (SPKI DER
+ * base64) whose algorithm this host computes, by its own known-answer test.
+ * With such an anchor this host can establish key trust itself, and the
+ * counterfactual rerun assumes no key statement. Read from the host alone,
+ * never from inside a rerun.
+ */
+export function hasComputableAnchor(anchors: readonly string[], publicKeys: Iterable<string>): boolean {
+  return anchoredAmong(anchors, publicKeys).some((spki) => {
+    const keyAlg = hostAlgorithmOf(spki);
+    return keyAlg !== null && keyAlg.verifiable && hostComputes(keyAlg);
+  });
+}
+
+/** The algorithms of the keys among `publicKeys` that `anchors` name, each once. */
+export function anchorAlgorithms(anchors: readonly string[], publicKeys: Iterable<string>): string[] {
+  return [...new Set(anchoredAmong(anchors, publicKeys).flatMap((spki) => {
+    const keyAlg = hostAlgorithmOf(spki);
+    return keyAlg === null ? [] : [keyAlg.name];
+  }))];
 }
 
 /**
@@ -625,7 +728,9 @@ export function uncomputableAlgorithms(publicKeys: Iterable<string>): Uncomputab
  * only where the verdict is `unverifiable`: it says nothing was found wrong,
  * which a `failed` result does not support.
  */
-export function unverifiableDetail(uncomputable: Pick<Uncomputable, 'count' | 'algorithms'> & { consequences?: readonly string[] }): string {
+export function unverifiableDetail(
+  uncomputable: Pick<Uncomputable, 'count' | 'algorithms'> & Partial<Pick<Uncomputable, 'consequences' | 'assumed' | 'anchorAlgorithms'>>,
+): string {
   const { count, algorithms } = uncomputable;
   const name = (a: UncomputableAlgorithm): string => a.algorithm ?? 'an algorithm this build does not recognize';
   const host = algorithms.filter((a) => a.cause === 'host');
@@ -640,13 +745,32 @@ export function unverifiableDetail(uncomputable: Pick<Uncomputable, 'count' | 'a
   }
   if (build.length > 0) parts.push(`This verifier build cannot compute ${listOf(build.map(name))}.`);
   const { consequences = [] } = uncomputable;
+  const refused = listOf(host.map(name)) || 'the algorithm';
+  if (uncomputable.assumed === 'data-and-key-statements') {
+    // No anchor this host computes: the keys here rest on key statements this
+    // host could not check, so the result reads the same for a forgery.
+    const anchors = uncomputable.anchorAlgorithms ?? [];
+    parts.push(anchors.length > 0
+      ? `The trust anchor given is ${listOf(anchors.map((a) => `an ${a} key`))}, which this host cannot use: the key statements that would link the keys here to it could not be checked, so no key was established on this host.`
+      : 'No trust anchor this host can use was given, so no key was established on this host.');
+    if (consequences.length > 0) {
+      parts.push(`The other findings listed (${listOf(consequences)}) rest on key statements this host could not check.`);
+    }
+    parts.push('Nothing was verified: the record is neither verified nor refuted, and this is not a pass.');
+    parts.push(
+      `To verify it, pin the Server's current key of an algorithm this host computes (confirm it with the Server's operator), or re-run the verification on a host whose runtime computes ${refused}; the input is portable and the verification is offline.`,
+    );
+    if (build.length > 0) parts.push('Upgrade the verifier to a build that computes it, and verify again.');
+    return parts.join(' ');
+  }
   if (consequences.length > 0) {
     parts.push(
       `The other findings listed (${listOf(consequences)}) follow from those checks: with them verified, nothing fails. They are listed, and they are not evidence of tampering.`,
     );
   }
-  parts.push('Nothing was found wrong and nothing was verified: those signatures were never checked, so the chain is neither verified nor refuted. This is NOT tamper evidence, and it is not a pass.');
-  if (host.length > 0) parts.push(`Re-run the verification on a host whose runtime computes ${listOf(host.map(name))}; the input is portable and the verification is offline.`);
+  const anchored = uncomputable.assumed === 'data' ? ' Every key was trusted through signatures this host computed; only signatures over data were left unchecked.' : '';
+  parts.push(`Nothing was found wrong and nothing was verified: those signatures were never checked, so the chain is neither verified nor refuted.${anchored} This is NOT tamper evidence, and it is not a pass.`);
+  if (host.length > 0) parts.push(`Re-run the verification on a host whose runtime computes ${refused}; the input is portable and the verification is offline.`);
   if (build.length > 0) parts.push('Upgrade the verifier to a build that computes it, and verify again.');
   if (algorithms.length === 0) parts.push('Re-run the verification on a host whose runtime computes the algorithm, or upgrade the verifier or Node.js.');
   return parts.join(' ');
@@ -675,7 +799,7 @@ function listOf(items: readonly string[]): string {
 }
 
 /** Best-effort FIPS detection, used only to explain a failure, never to gate one. */
-function isFipsActive(): boolean {
+export function isFipsActive(): boolean {
   try {
     return getFips() === 1;
   } catch {
@@ -817,34 +941,31 @@ export function verifyCoseSign1(
   const parts = decodeCoseSign1(coseSign1);
   if (!parts) return 'decode-fail';
 
-  const keyAlg = resolveKeyAlgorithm(publicKeyBase64);
   // A key that does not parse can verify nothing; preserve the historical
   // 'invalid' rather than misreporting garbage bytes as an algorithm gap.
   //
   // One exception, and it is deliberately narrow: bytes that DECLARE themselves
-  // an Ed25519 key (by OID) on a host that cannot compute EdDSA. A FIPS-locked
-  // runtime refuses such a key at LOAD, so "did not parse" there means "this
-  // host will not touch it", not "someone forged it". Without this, the whole
-  // runtime-capability gate below is unreachable on the one path it was
-  // written for, and an intact chain still reads as tamper.
-  if (keyAlg === 'unparseable') {
-    return runtimeRefusedKey(publicKeyBase64) ? 'unsupported-key-algorithm' : 'invalid';
-  }
+  // an Ed25519 or ML-DSA key (by structure) on a host that cannot compute it.
+  // Such a runtime refuses the key at LOAD, so "did not parse" there means
+  // "this host will not touch it", not "someone forged it", and the key is
+  // read as the algorithm it declares.
+  const keyAlg = resolveKeyAlgorithmOrHostRefused(publicKeyBase64);
+  if (keyAlg === 'unparseable') return 'invalid';
   if (keyAlg === 'unrecognized') return 'unsupported-key-algorithm';
 
   const headerAlg = extractHeaderAlg(parts.protectedBstr);
   if (headerAlg === null || !keyAlg.coseAlgs.includes(headerAlg)) return 'alg-mismatch';
-  // Two independent reasons the signature cannot be checked: this build does
-  // not implement the algorithm, or the host runtime refuses to compute it.
-  // Both must read as "not verified", never as "did not verify".
-  if (!keyAlg.verifiable || !runtimeCanCompute(keyAlg)) return 'unsupported-key-algorithm';
-
-  if (
-    parts.signature.length === keyAlg.signatureLength &&
-    parts.signature.every((b) => b === 0)
-  ) {
-    return 'unsigned';
-  }
+  // This build does not implement the algorithm: not verified, never "did not verify".
+  if (!keyAlg.verifiable) return 'unsupported-key-algorithm';
+  // Checks that need no computation run before the host's capability is
+  // asked, so they read the same on every host: an all-zero signature of the
+  // algorithm's length is the unsigned sentinel, and any other length cannot
+  // be a signature under this key.
+  const shape = signatureShape(keyAlg, parts.signature);
+  if (shape === 'zero') return 'unsigned';
+  if (shape === 'wrong-length') return 'invalid';
+  // The host runtime refuses to compute it: not verified, never "did not verify".
+  if (!runtimeCanCompute(keyAlg)) return 'unsupported-key-algorithm';
 
   const sigStructure: unknown[] = [
     SIG_STRUCTURE_CONTEXT,
@@ -1248,6 +1369,8 @@ export function verifyAgentSignature(
     ? STANDARD_BASE64_64_BYTES.test(claim.signature)
     : sigBytes.toString('base64') === claim.signature;
   if (!spelled) return 'malformed';
+  // An all-zero signature verifies under no key, on any host.
+  if (signatureShape(keyAlg, sigBytes) === 'zero') return 'invalid';
   if (!runtimeCanCompute(keyAlg)) return 'unsupported';
   const input = Buffer.from(`${AGENT_SIGNATURE_CONTEXT}${hashMatch[1]}`, 'utf8');
   return verifySignatureBytes(spkiBase64, input, sigBytes) ? 'ok' : 'invalid';

@@ -58,9 +58,11 @@ import { STRICT_CBOR_DECODE } from './cbor-strict.js';
 import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 import {
   algorithmByName,
+  judgingKeyStatements,
   resolveKeyAlgorithm,
   runtimeCanCompute,
   sha256Hex,
+  signatureShape,
   verifySignatureBytes,
   type KeyAlgorithm,
   type Uncomputable,
@@ -609,7 +611,8 @@ export function sigStructure(protectedBstr: Uint8Array, payloadBstr: Uint8Array)
   return cborEncode([SIG_STRUCTURE_CONTEXT, protectedBstr, new Uint8Array(0), payloadBstr], rfc8949EncodeOptions);
 }
 
-type KeyMaterial = { spki: string; alg: KeyAlgorithm | 'unsupported' | 'invalid' };
+/** `refused`: on an `unsupported` key, the algorithm this host refused, for the checks that need no computation. */
+type KeyMaterial = { spki: string; alg: KeyAlgorithm | 'unsupported' | 'invalid'; refused?: KeyAlgorithm };
 
 /** Whether a key (base64 SPKI DER) is an ML-DSA key. */
 export function isPostQuantumKey(spkiBase64: string): boolean {
@@ -635,18 +638,23 @@ function materialFor(spki: string, declared: string | null, strict = false): Key
   const derived = statementAlgorithmOf(spki);
   if (derived) {
     if (strict && declared !== derived.name) return { spki, alg: 'invalid' };
-    return { spki, alg: runtimeCanCompute(derived) ? derived : 'unsupported' };
+    return runtimeCanCompute(derived) ? { spki, alg: derived } : { spki, alg: 'unsupported', refused: derived };
   }
   const named = declared !== null ? algorithmByName(declared) : null;
-  if (named && STATEMENT_COSE_ALG[named.name] !== undefined && !runtimeCanCompute(named)) return { spki, alg: 'unsupported' };
+  if (named && STATEMENT_COSE_ALG[named.name] !== undefined && !runtimeCanCompute(named)) return { spki, alg: 'unsupported', refused: named };
   return { spki, alg: 'invalid' };
 }
 
 function checkSignature(sign1: Sign1, key: KeyMaterial, expectKid: string): 'ok' | 'bad' | 'unsupported' {
-  if (key.alg === 'unsupported') return 'unsupported';
   if (key.alg === 'invalid') return 'bad';
-  if (sign1.cty !== KEY_STATEMENT_CTY || sign1.kid !== expectKid || sign1.alg !== STATEMENT_COSE_ALG[key.alg.name]) return 'bad';
-  if (sign1.signature.every((b) => b === 0)) return 'bad';
+  // Checks that need no computation run before the host's capability is
+  // asked, so a malformed half reads `bad` on every host.
+  const alg = key.alg === 'unsupported' ? key.refused : key.alg;
+  if (alg !== undefined) {
+    if (sign1.cty !== KEY_STATEMENT_CTY || sign1.kid !== expectKid || sign1.alg !== STATEMENT_COSE_ALG[alg.name]) return 'bad';
+    if (signatureShape(alg, sign1.signature) !== 'signature') return 'bad';
+  }
+  if (key.alg === 'unsupported') return 'unsupported';
   return verifySignatureBytes(key.spki, sigStructure(sign1.protectedBstr, sign1.payloadBstr), sign1.signature) ? 'ok' : 'bad';
 }
 
@@ -836,6 +844,12 @@ function signedInstantOf(c: CheckedKeyStatement): string | null {
  * at all, and when some statements carry `createdAt` and others do not.
  */
 export function computeKeyTrust(input: ComputeKeyTrustInput): KeyTrust {
+  // Every statement signature is judged in here, so a counterfactual rerun
+  // that assumes no key statement reads each one as this host does.
+  return judgingKeyStatements(() => computeKeyTrustOnHost(input));
+}
+
+function computeKeyTrustOnHost(input: ComputeKeyTrustInput): KeyTrust {
   assertKnownOptions('computeKeyTrust', input, ['keys', 'statements', 'trustAnchors', 'distrustedKeys'] satisfies ReadonlyArray<keyof ComputeKeyTrustInput>);
   const anchorDigests = parseTrustAnchors(input.trustAnchors);
   if (anchorDigests.length === 0) {

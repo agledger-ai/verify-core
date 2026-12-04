@@ -28,7 +28,7 @@
  */
 import { createHash } from 'node:crypto';
 import { rfc3339Ms } from './instant.js';
-import { declaredKeyAlgorithm, resolveKeyAlgorithm, runtimeCanCompute, verifySignatureBytes, type KeyAlgorithm } from './primitives.js';
+import { declaredKeyAlgorithm, isFipsActive, judgingKeyStatements, resolveKeyAlgorithm, runtimeCanCompute, signatureShape, verifySignatureBytes, type KeyAlgorithm } from './primitives.js';
 
 export const FEDERATION_WIRE_SCHEME = 'agledger.federation.v2';
 
@@ -185,7 +185,7 @@ function signatureSpelling(alg: KeyAlgorithm): string {
 function cannotCompute(alg: KeyAlgorithm): string {
   return alg.name === 'Ed25519'
     ? 'this host cannot compute Ed25519 (an active OpenSSL FIPS provider carries no EdDSA)'
-    : `this host cannot compute ${alg.name}`;
+    : `this host cannot compute ${alg.name}${alg.name.startsWith('ML-DSA') && isFipsActive() ? ' (the OpenSSL FIPS provider active on this host did not compute it)' : ''}`;
 }
 
 const INSTANT_US = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
@@ -217,13 +217,21 @@ function keyRef(value: unknown, extra: string): (KeyRef & Record<string, unknown
 }
 
 function verifyStatementSignature(publicKey: string, signature: string, payload: string, hubId: string): boolean {
+  // A federation key's history decides which keys a peer hub signs with: a
+  // key statement, read as this host reads it in a rerun that assumes none.
+  return judgingKeyStatements(() => verifyStatementSignatureOnHost(publicKey, signature, payload, hubId));
+}
+
+function verifyStatementSignatureOnHost(publicKey: string, signature: string, payload: string, hubId: string): boolean {
   const alg = federationKeyAlgorithm(publicKey);
   if (alg === null) return false;
+  // Checks that need no computation run before this host's capability is asked.
+  const bytes = federationSignatureBytes(alg, signature);
+  if (bytes === null || signatureShape(alg, bytes) !== 'signature') return false;
   if (!runtimeCanCompute(alg)) {
     throw new TypeError(`The federation key history for hub ${hubId} cannot be checked: ${cannotCompute(alg)}.`);
   }
-  const bytes = federationSignatureBytes(alg, signature);
-  return bytes !== null && verifySignatureBytes(publicKey, Buffer.from(`${FEDERATION_KEY_STATEMENT_DOMAIN}:${payload}`, 'utf8'), bytes);
+  return verifySignatureBytes(publicKey, Buffer.from(`${FEDERATION_KEY_STATEMENT_DOMAIN}:${payload}`, 'utf8'), bytes);
 }
 
 /**
@@ -688,12 +696,13 @@ export function checkFederationWire(
   if (alg === null) {
     return { outcome: 'invalid', detail: `The federation key supplied for ${wire.senderHubId} is not an ML-DSA-87, ES384 or Ed25519 key.` };
   }
+  // Checks that need no computation run before this host's capability is asked.
+  const signature = federationSignatureBytes(alg, wire.signature);
+  if (signature === null || signatureShape(alg, signature) !== 'signature') {
+    return { outcome: 'invalid', detail: `Sealed signature from ${wire.senderHubId} is not ${signatureSpelling(alg)} and not all zero, the form a signature under its ${alg.name} federation key takes.` };
+  }
   if (!runtimeCanCompute(alg)) {
     return { outcome: 'unsupported', detail: `Sealed message from ${wire.senderHubId} could not be checked: ${cannotCompute(alg)}. Not verified, and not tamper evidence.` };
-  }
-  const signature = federationSignatureBytes(alg, wire.signature);
-  if (signature === null) {
-    return { outcome: 'invalid', detail: `Sealed signature from ${wire.senderHubId} is not ${signatureSpelling(alg)}, the form a signature under its ${alg.name} federation key takes.` };
   }
   const ok = verifySignatureBytes(key.publicKey, Buffer.from(federationSignInput(wire), 'utf8'), signature);
   if (!ok) {
@@ -750,9 +759,10 @@ function checkPeerSignature(what: string, signerPublicKey: unknown, signature: u
   if (spki === null || alg === null) {
     return invalid(`${what} names a signer key that is not a federation key: ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key of a Server before 4.0.0.`);
   }
-  if (!runtimeCanCompute(alg)) return { state: 'unsupported', detail: `${what} cannot be checked: ${cannotCompute(alg)}.` };
+  // Checks that need no computation run before this host's capability is asked.
   const bytes = typeof signature === 'string' ? federationSignatureBytes(alg, signature) : null;
-  if (bytes === null) return invalid(`${what} is not a signature in the form of its ${alg.name} key: ${signatureSpelling(alg)}.`);
+  if (bytes === null || signatureShape(alg, bytes) !== 'signature') return invalid(`${what} is not a signature in the form of its ${alg.name} key: ${signatureSpelling(alg)}, not all zero.`);
+  if (!runtimeCanCompute(alg)) return { state: 'unsupported', detail: `${what} cannot be checked: ${cannotCompute(alg)}.` };
   if (!verifySignatureBytes(spki, Buffer.from(signInput, 'utf8'), bytes)) return invalid(`${what} does not verify under the signer's ${alg.name} key.`);
   return { state: 'ok' };
 }

@@ -7,9 +7,9 @@ vi.mock('../primitives.js', async () => {
   const actual = await vi.importActual<typeof import('../primitives.js')>('../primitives.js');
   return {
     ...actual,
-    verifyAsIfHostComputed: <T>(run: () => T): T => {
+    verifyAsIfHostComputed: <T>(run: () => T, options?: { statements: boolean }): T => {
       reruns.count++;
-      return actual.verifyAsIfHostComputed(run);
+      return actual.verifyAsIfHostComputed(run, options);
     },
   };
 });
@@ -110,6 +110,22 @@ describe('on a host that computes every algorithm, the sites that judge a key be
     const r = verifyAuditExport(s.exp, { trustAnchors: [`sha256:${s.pq.digest}`] });
     expect(r.verdict).toBe('trusted');
     expect(r.historySeal.sealed).toBeGreaterThan(0);
+    expect(reruns.count).toBe(0);
+  });
+});
+
+describe('on a host that computes every algorithm, the forgeries of an ES384 record', () => {
+  it('read failed under every pin, and the genuine record trusted, with no rerun', async () => {
+    const { es384Forgeries } = await import('./export-fixtures.js');
+    const f = es384Forgeries();
+    expect(verifyAuditExport(f.genuine, { trustAnchors: [f.pin] }).verdict).toBe('trusted');
+    for (const exp of Object.values(f.rows)) {
+      for (const anchors of [[f.pin], [f.edPin, f.pin], [f.edPin]]) {
+        const r = verifyAuditExport(exp, { trustAnchors: anchors });
+        expect(r.verdict).toBe('failed');
+        expect(r.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+      }
+    }
     expect(reruns.count).toBe(0);
   });
 });
