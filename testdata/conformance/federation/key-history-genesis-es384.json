@@ -17,17 +17,17 @@
             "retiredAt": null,
             "status": "active",
             "linked": true,
-            "statementId": "01a23fd8-3eb2-73b1-8f0e-2c347460e8d0"
+            "statementId": "01a23fee-1b48-7df3-a065-34d723c35cb6"
           }
         ],
         "statements": [
           {
-            "id": "01a23fd8-3eb2-73b1-8f0e-2c347460e8d0",
+            "id": "01a23fee-1b48-7df3-a065-34d723c35cb6",
             "kind": "genesis",
             "payload": "{\"hubId\":\"0195f000-0000-7000-8000-0000000000d4\",\"subject\":{\"activatedAt\":null,\"publicKey\":\"MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP\",\"spkiSha256\":\"86132ff8643fe27f8f27bc05448269495a2294af02e139ebb9b760a554268e57\"},\"typ\":\"genesis\"}",
-            "subjectSignature": "9t2aM1WLHDI0vrgiZkjg1OGGsyCSdAeQhjh_PDzOczOh8XLZ2rWidLnM78Q-cuONdkPkc3WaaLfJHtMZW-0jOJkv2ni1H-OTUG0HarLnBXHrMR00beNHxtplnbdc2hp4",
+            "subjectSignature": "7IlELEIlLZrAMLModDCTF_1-KFKvS1hjkzelLFo_nwfXJvw6Q3VSvNK2KtTPQgDWO8Wv1-QWqnPvCi-dv0voY6gadgDM66axvwIcaRPfX7_dNtRC8HcTB7d8tyyWCyEY",
             "predecessorSignature": null,
-            "createdAt": "2026-12-04T06:57:46.162272Z"
+            "createdAt": "2026-12-04T07:21:38.888944Z"
           }
         ]
       }

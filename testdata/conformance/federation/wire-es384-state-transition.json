@@ -1,13 +1,13 @@
 {
   "subject": "wire",
   "entryType": "FEDERATION_STATE_SYNC",
-  "recordId": "17711b45-8234-4a06-bbc6-7b6237d7dd59",
+  "recordId": "733e7b70-00b2-4f3c-8e72-5e11b8b3351c",
   "payload": {
     "wire": {
       "body": {
         "type": "test-generic-v1",
         "state": "ACTIVE",
-        "recordId": "17711b45-8234-4a06-bbc6-7b6237d7dd59",
+        "recordId": "733e7b70-00b2-4f3c-8e72-5e11b8b3351c",
         "schemaRef": {
           "type": "test-generic-v1",
           "version": "1",
@@ -15,24 +15,24 @@
           "manifestDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
         },
         "operatingMode": "cleartext",
-        "idempotencyKey": "c13d81a8-0b53-49c4-ad44-0f96434d7b22",
-        "performerAgentId": "b6d809c5-66aa-431b-b92f-4e933c14aea5",
-        "principalAgentId": "00465b20-0944-4b1a-8c69-ab91fdf62b07"
+        "idempotencyKey": "93146bc4-4902-4c4a-a126-baf35aa021f2",
+        "performerAgentId": "50dc2985-6425-4da4-bfaf-256de6210d96",
+        "principalAgentId": "55ebecea-a23d-4cb7-a0f0-33823bd1183a"
       },
       "path": "/federation/v1/state-transitions",
-      "nonce": "985d86e84c4f1fed3c6160e5baa29af5",
+      "nonce": "47b6123933c60f6db140c727377eced3",
       "method": "POST",
       "scheme": "agledger.federation.v2",
-      "bodyHash": "2d3da8eb498cf9668fec713f57da1828c74fefe6c9ab04e3174350902f8cb2d6",
-      "signature": "VIbEt_1OiNXD8NgIEycIXyiFpvHHG1W2bjLNpCfX3NAx91OvXqhSrZw9StAu5OQoE8ytrUFKFUaPGKBKj7h9zNoBfRfdMyLiwnn8smeprEn7mZioHiygyLmurMymunf7",
-      "timestamp": "2026-12-04T06:57:45.648Z",
+      "bodyHash": "d4e85abd5971569f7815463a2736ed8654a6494af43cf601c8134dcb36b3fc76",
+      "signature": "uNzQBndfFWRkWjsmGVfFq16YnfQxyujkLuU8gOmtUKYQagfAqlW6mSWydJVjiGIjRyACtsW2zyticNPklvSGBk0U-GJJ84n2yqjLmkcZgFC-4NR_VsfeGOV8VAffOgav",
+      "timestamp": "2026-12-04T07:21:37.440Z",
       "senderHubId": "0195f000-0000-7000-8000-0000000000b2",
       "recipientHubId": "0195f000-0000-7000-8000-0000000000a0",
       "senderPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEdKJLwGbh5QD4CaS/RQJKH9BmLce9sXwZN7dAk+f4zxaeGwqQbOBF1IMuPhU6y8b9SvlRZEeihEKYGPG+V2RKggrSuhdpTFsFQLMxbIsCwayG5L1zXUXbPuJpG0zwotYF"
     },
     "state": "ACTIVE",
     "origin": {
-      "recordId": "17711b45-8234-4a06-bbc6-7b6237d7dd59",
+      "recordId": "733e7b70-00b2-4f3c-8e72-5e11b8b3351c",
       "peerHubId": "0195f000-0000-7000-8000-0000000000b2"
     },
     "outcome": "inserted",
@@ -44,8 +44,8 @@
       "manifestDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
     },
     "recordType": "test-generic-v1",
-    "performerAgentId": "b6d809c5-66aa-431b-b92f-4e933c14aea5",
-    "principalAgentId": "00465b20-0944-4b1a-8c69-ab91fdf62b07"
+    "performerAgentId": "50dc2985-6425-4da4-bfaf-256de6210d96",
+    "principalAgentId": "55ebecea-a23d-4cb7-a0f0-33823bd1183a"
   },
   "keys": [
     {

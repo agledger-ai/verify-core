@@ -1,9 +1,9 @@
 {
   "subject": "ack",
   "kind": "signal",
-  "recordId": "08ef7c96-7390-48c7-b7f4-c19057d04167",
+  "recordId": "8695bd8b-5e94-472b-a9ae-d8f9ebccdfa5",
   "value": "RELEASE",
-  "serverTimestamp": "2026-12-04T06:57:45.974Z",
-  "serverSignature": "Esjit_dB_oFmy5QSCHYmAUcvR8Ucoxgv8T9OIas7KESOBoIr24f64G7yKLxPHKGDQz5mKEONMgr1MNS8c1U2BkNDZbtvgRBbaCMl8iGDZ7za2jDiGe4mNaxCs6aS4jaj",
+  "serverTimestamp": "2026-12-04T07:21:38.330Z",
+  "serverSignature": "inN_NP5Cse_y5-YFxu9TAy1fT8nqQ_Gy8fstmkpgfyWD1mnTG5zlk8kwkOMrVFICC-KiCuMHh97okcQEBrQEi4gHNfwI5A1_8OFu0AjV-1Ld0g0wLH2zFZVvGcC0PwE3",
   "signerPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP"
 }

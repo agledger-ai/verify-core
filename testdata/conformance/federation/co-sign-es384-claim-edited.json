@@ -1,14 +1,14 @@
 {
   "subject": "co-sign",
   "claim": {
-    "recordId": "ef0dd46f-05f0-4592-87f9-331d5a2c3d25",
+    "recordId": "19afa839-1103-4195-83bd-4313a992b540",
     "recommendation": "HOLD",
     "outcome": "accept",
-    "outcomeHash": "c4009f8045948ef383204d265133ecf6b8164d076c71afc56d39c8c245fddb28",
+    "outcomeHash": "99c9921d7d7908e196957ab913ed0291931aadfcdd844b9ecd4ca097db44037d",
     "state": "FULFILLED",
     "performerHubId": "0195f000-0000-7000-8000-0000000000b1",
-    "validUntil": "2026-12-04T07:57:46.040Z"
+    "validUntil": "2026-12-04T08:21:38.561Z"
   },
-  "counterSignature": "DhYJ_f1kr15YGhtchOTq8BG9XCcZewEJlbwJ9dxmIjxP0Cvy8SHaIWxS-EPHc4eNRfEWpN02LMkjXrkJcELOi8LxFtuLqErcLWgBaVrxCzncla8ACZcogdeyj2vy14mV",
+  "counterSignature": "mu3WIMuj7m1GWUQIHXENJjUbIy3J6nv6S_bekgZeH11hXFCUNXVtEufYv7pxcmL4GZVwBxCiyklIrUiK3QfxdR2qxEnoQsuce-ucv2o6DGG8q3hbAXxsggs4WHF4iPIj",
   "signerPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP"
 }
