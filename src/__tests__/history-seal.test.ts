@@ -255,6 +255,16 @@ describe('entries a classical key signed, held to the history seal', () => {
     expect(result.brokenAt).toMatchObject({ position: 1, code: 'HISTORY_SEAL_INVALID' });
   });
 
+  it('malformed input is a failure code, never an exception', () => {
+    const numberSeal = sealed();
+    (numberSeal.exp.exportMetadata.historySeals![0] as unknown as Record<string, unknown>)['coseSign1'] = 7;
+    expect(verify(numberSeal).brokenAt).toMatchObject({ code: 'HISTORY_SEAL_INVALID' });
+    const numberId = sealed();
+    (numberId.exp.exportMetadata as unknown as Record<string, unknown>)['recordId'] = 7;
+    expect(() => verify(numberId)).not.toThrow();
+    expect(verify(numberId).valid).toBe(false);
+  });
+
   it('a seal the classical key signed over itself seals nothing', () => {
     const classicalSigner = makeKey('ES384');
     const b = sealed({ sealSigner: classicalSigner });

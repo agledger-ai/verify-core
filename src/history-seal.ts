@@ -266,7 +266,9 @@ export function planHistorySeals(seals: readonly HistorySealInput[], keys: KeyRe
     for (const seal of seals) {
       const v = judgeHistorySeal(seal, keys, trust);
       const id = v.id.toLowerCase();
-      const bytes = typeof seal?.coseSign1 === 'string' ? seal.coseSign1 : Buffer.from(seal?.coseSign1 ?? []).toString('base64');
+      // Anything that is neither a string nor bytes is already `invalid` above; it only needs a spelling to compare.
+      const raw: unknown = seal?.coseSign1;
+      const bytes = typeof raw === 'string' ? raw : raw instanceof Uint8Array ? Buffer.from(raw).toString('base64') : `?${String(raw)}`;
       if (judged.has(id) && bytesOf.get(id) !== bytes) {
         judged.set(id, { ...v, state: 'invalid', detail: `History seal ${v.id} is listed twice with different bytes.` });
       } else if (!judged.has(id)) {
@@ -332,8 +334,8 @@ export function resolveHistorySealLeaf(seal: HistorySealVerdict, chainKey: strin
   const leaf = (proof as { leaf?: unknown }).leaf;
   if (typeof proof !== 'object' || leaf === null || typeof leaf !== 'object') return bad(`History seal ${seal.id}'s proof is not { leaf, leafIndex, auditPath }.`);
   const { chainKey: named, chainPosition, entryHash } = leaf as Record<string, unknown>;
-  if (typeof named !== 'string' || named.toLowerCase() !== chainKey.toLowerCase()) {
-    return bad(`History seal ${seal.id}'s proof is for chain ${String(named)}, not this chain (${chainKey}).`);
+  if (typeof named !== 'string' || typeof chainKey !== 'string' || named.toLowerCase() !== chainKey.toLowerCase()) {
+    return bad(`History seal ${seal.id}'s proof is for chain ${String(named)}, not this chain (${String(chainKey)}).`);
   }
   const bytes = typeof chainPosition === 'number' && typeof entryHash === 'string' ? batchLeafBytes(named.toLowerCase(), chainPosition, entryHash) : null;
   if (bytes === null || typeof chainPosition !== 'number' || typeof entryHash !== 'string') {
