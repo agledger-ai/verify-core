@@ -17,6 +17,8 @@ export interface TestKey {
   alg: Alg;
   /** Key material nothing on this host parses, whose signatures are random bytes. */
   opaque?: boolean;
+  /** Sign every statement with exactly these bytes: a forged half. */
+  signature?: Uint8Array;
 }
 
 export const CTY = 'application/vnd.agledger.key-statement+cbor';
@@ -85,7 +87,9 @@ export function signStatement(payload: Uint8Array, k: TestKey, o: HeaderOverride
   const protectedBstr = encode(header, rfc8949EncodeOptions);
   const toBeSigned = encode(['Signature1', protectedBstr, new Uint8Array(0), payload], rfc8949EncodeOptions);
   let signature: Uint8Array;
-  if (k.opaque) {
+  if (k.signature !== undefined) {
+    signature = k.signature;
+  } else if (k.opaque) {
     signature = randomBytes(64);
   } else {
     const key = { key: Buffer.from(k.privateKey, 'base64'), format: 'der' as const, type: 'pkcs8' as const };

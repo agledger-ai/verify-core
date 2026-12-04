@@ -42,7 +42,7 @@ vi.mock('../primitives.js', async () => {
 });
 
 const { verifyAuditExport } = await import('../audit-export.js');
-const { isUnverifiable, unverifiableVerdict, verdictOf, sealedVerdict } = await import('../key-statements.js');
+const { isUnverifiable, unverifiableVerdict } = await import('../key-statements.js');
 const { unverifiableDetail, uncomputableNote, verifyAsIfHostComputed, isVerifyingAsIfHostComputed, runtimeCanCompute, algorithmByName, uncomputableAlgorithm } = await import('../primitives.js');
 const { load, resignedUnder, ed25519HistoryEs384Successor } = await import('./export-fixtures.js');
 const { generateKeyPairSync } = await import('node:crypto');
@@ -112,26 +112,17 @@ describe('verifyAuditExport on a host whose runtime refuses Ed25519', () => {
     expect(r.keyTrust.findings).toEqual([]);
   });
 
-  it('Ed25519 history under the ES384 pin alone is failed: the pin is one this host computes, and the Ed25519 key is reached only through the Ed25519 half of the succession', () => {
+  it('Ed25519 history under the ES384 pin alone is unverifiable: the ES384 key reaches the Ed25519 key through its own half of the succession, which this host computed', () => {
     const { exp, pin, ed25519 } = ed25519HistoryEs384Successor();
     const r = verifyAuditExport(exp, { trustAnchors: [pin] });
     expect(r.valid).toBe(false);
-    // The rerun assumes no key statement under a pin this host computes, so
-    // the Ed25519 key stays undecided there and its entries are not excused.
-    // Every failure is a could-not-compute: the one path where a failed
-    // result names no other cause.
-    expect(r.verdict).toBe('failed');
-    expect(r.brokenAt?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
-    // The walk leaves the Ed25519 key undecided and finds nothing wrong with
-    // the statements; its entries could not be computed.
+    expect(r.verdict).toBe('unverifiable');
+    // Only the refused signatures over data were assumed.
+    expect(r.uncomputable).toEqual({ count: r.totalEntries + 2, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }], consequences: [], assumed: 'data' });
+    // The walk on this host leaves the Ed25519 key undecided.
     expect(r.keyTrust.undecidedKeyIds).toEqual([ed25519.kid]);
     expect(r.keyTrust.findings).toEqual([]);
-    expect(r.keyTrust.successorPins).toEqual([]);
     expect(r.entries.every((e) => e.code === 'CHAIN_UNSUPPORTED_ALGORITHM')).toBe(true);
-    // Each entry, and each half of a key statement Ed25519 signed.
-    expect(r.uncomputable).toEqual({ count: r.totalEntries + 2, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }], consequences: [] });
-    expect(r.keyTrust.status).toBe('no_anchored_signature');
-    expect(sealedVerdict(verdictOf(r), r.historySeal)).toBe('failed');
   });
 
   describe('a Server that moved from Ed25519 to ES384, under every pin', () => {
@@ -189,7 +180,9 @@ describe('verifyAuditExport on a host whose runtime refuses Ed25519', () => {
 
       it(`${shape}: the ES384 pin alone, one this host computes`, () => {
         const f = build();
-        expect(verifyAuditExport(f.exp, { trustAnchors: [f.pin] }).verdict).toBe(shape.startsWith('ES384') ? 'trusted' : 'failed');
+        const r = verifyAuditExport(f.exp, { trustAnchors: [f.pin] });
+        expect(r.verdict).toBe(shape.startsWith('ES384') ? 'trusted' : 'unverifiable');
+        if (r.verdict === 'unverifiable') expect(r.uncomputable.assumed).toBe('data');
       });
 
       it(`${shape}: an altered entry hash beside them, under the Ed25519 pin, is failed`, () => {

@@ -650,6 +650,15 @@ export function isVerifyingAsIfHostComputed(): boolean {
 }
 
 /**
+ * Whether this is a rerun that assumes only the refused signatures over data:
+ * one under a trust anchor this host computes, where a key is trusted only
+ * through signatures this host computed.
+ */
+export function isDataOnlyRerun(): boolean {
+  return rerun !== null && !rerun.statements;
+}
+
+/**
  * Run `run`, which judges key statement signatures, so that a rerun that does
  * not assume key statements reads them as this host does. Every site that
  * decides key trust from a signature runs inside it.

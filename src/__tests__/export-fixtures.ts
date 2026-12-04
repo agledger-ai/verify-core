@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { createHash, sign } from 'node:crypto';
+import { createHash, randomBytes, sign } from 'node:crypto';
 import { join } from 'node:path';
 import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 import type { RecordAuditExportInput } from '../audit-export.js';
@@ -96,12 +96,13 @@ export function underAdmittedKey(): { exp: RecordAuditExportInput; pin: string; 
  * key): a host that computes Ed25519 reads it trusted.
  */
 export function ed25519HistoryEs384Successor(
-  opts: { retiredAt?: string; entriesUnder?: 'Ed25519' | 'ES384' } = {},
+  opts: { retiredAt?: string; entriesUnder?: 'Ed25519' | 'ES384'; endorserHalf?: Uint8Array } = {},
 ): { exp: RecordAuditExportInput; pin: string; edPin: string; ed25519: TestKey; es384: TestKey } {
   const ed25519 = makeKey('Ed25519');
   const es384 = makeKey('ES384');
   const genesis = statement('genesis', ed25519, { signers: [ed25519], activatedAt: T0 });
-  const succ = statement('succession', es384, { endorser: ed25519, signers: [ed25519, es384], activatedAt: T1 });
+  const endorserSigner = opts.endorserHalf === undefined ? ed25519 : { ...ed25519, signature: opts.endorserHalf };
+  const succ = statement('succession', es384, { endorser: ed25519, signers: [endorserSigner, es384], activatedAt: T1 });
   // The closure the ES384 key signs for the Ed25519 key it took over from.
   const closure = opts.retiredAt === undefined
     ? undefined
@@ -126,6 +127,36 @@ export function ed25519HistoryEs384Successor(
 }
 
 /**
+ * A Server that moved from one Ed25519 key to another and then to ES384: the
+ * first entry under the first Ed25519 key, the rest under the second.
+ */
+export function twoEd25519KeysThenEs384(): { exp: RecordAuditExportInput; pin: string; ed1: TestKey; ed2: TestKey; es384: TestKey } {
+  const ed1 = makeKey('Ed25519');
+  const ed2 = makeKey('Ed25519');
+  const es384 = makeKey('ES384');
+  const T2 = '2026-09-03T00:00:00.000000Z';
+  const genesis = statement('genesis', ed1, { signers: [ed1], activatedAt: T0 });
+  const first = statement('succession', ed2, { endorser: ed1, signers: [ed1, ed2], activatedAt: T1 });
+  const second = statement('succession', es384, { endorser: ed2, signers: [ed2, es384], activatedAt: T2 });
+  const exp = resignedUnder((i) => (i === 0 ? ed1 : ed2));
+  const m = exp.exportMetadata;
+  delete m.checkpointEvidence;
+  m.signingPublicKeys = { [ed1.kid]: ed1.publicKey, [ed2.kid]: ed2.publicKey, [es384.kid]: es384.publicKey };
+  m.signingKeyWindows = {
+    [ed1.kid]: { activatedAt: ms(T0), retiredAt: null },
+    [ed2.kid]: { activatedAt: ms(T1), retiredAt: null },
+    [es384.kid]: { activatedAt: ms(T2), retiredAt: null },
+  };
+  m.anchoredFrom = `sha256:${es384.digest}`;
+  m.signingKeyStatements = {
+    [ed1.kid]: [published(genesis, '2026-09-01T00:00:00.000100Z')],
+    [ed2.kid]: [published(first, '2026-09-02T00:00:00.000100Z')],
+    [es384.kid]: [published(second, '2026-09-03T00:00:00.000100Z')],
+  };
+  return { exp, pin: `sha256:${es384.digest}`, ed1, ed2, es384 };
+}
+
+/**
  * A Server that moved from Ed25519 to ES384 and writes under ES384 (the
  * genuine record), and what the holder of database access alone, with no key
  * of the Server's, can make of it: entries re-signed under an attacker's own
@@ -147,7 +178,7 @@ export function es384Forgeries(): {
   const forger = { ...g.ed25519, opaque: true };
   const forged = statement('succession', attacker, { endorser: forger, signers: [forger, attacker], activatedAt: T1 });
   const meta = g.exp.exportMetadata;
-  const rebuild = (exp: RecordAuditExportInput, withSuccession: boolean): RecordAuditExportInput => {
+  const rebuild = (exp: RecordAuditExportInput, withSuccession: boolean, extra: Array<{ under: TestKey; st: Stored }> = []): RecordAuditExportInput => {
     const m = exp.exportMetadata;
     for (const k of ['signingKeyWindows', 'signingKeyStatements', 'anchoredFrom'] as const) {
       (m as Record<string, unknown>)[k] = structuredClone((meta as Record<string, unknown>)[k]);
@@ -157,6 +188,10 @@ export function es384Forgeries(): {
     m.signingKeyWindows = { ...m.signingKeyWindows, [attacker.kid]: { activatedAt: ms(T1), retiredAt: null } };
     if (withSuccession) {
       m.signingKeyStatements = { ...m.signingKeyStatements, [attacker.kid]: [published(forged, '2026-09-02T00:00:00.000200Z')] };
+    }
+    const lists = m.signingKeyStatements as Record<string, unknown[]>;
+    for (const [i, { under, st }] of extra.entries()) {
+      lists[under.kid] = [...lists[under.kid] ?? [], published(st, `2026-09-02T00:00:00.0003${String(i).padStart(2, '0')}Z`)];
     }
     m.totalEntries = exp.entries.length;
     return exp;
@@ -177,6 +212,21 @@ export function es384Forgeries(): {
     for (const e of exp.entries) e.payload = { ...(e.payload as Record<string, unknown>), invented: true };
     return exp;
   };
+  // Statements that would tie the attacker key to the pinned ES384 key, each
+  // with the pinned key's half garbage: another key's valid signature under
+  // the pinned kid, 96 zero bytes, or 96 random bytes.
+  function garbageHalves(): Record<string, RecordAuditExportInput> {
+    const halves: Record<string, Uint8Array | 'wrong'> = { 'a wrong': 'wrong', 'a zero': new Uint8Array(96), 'a random 96-byte': randomBytes(96) };
+    const out: Record<string, RecordAuditExportInput> = {};
+    for (const [label, half] of Object.entries(halves)) {
+      const pinned: TestKey = half === 'wrong' ? { ...attacker, kid: g.es384.kid } : { ...g.es384, signature: half };
+      const asEndorser = statement('succession', g.es384, { endorser: attacker, signers: [attacker, pinned], activatedAt: T1 });
+      const asSubject = statement('succession', attacker, { endorser: g.es384, signers: [pinned, attacker], activatedAt: T1 });
+      out[`the attacker key named endorser of the pinned key, with ${label} pinned half`] = rebuild(resignedUnder(attacker), false, [{ under: g.es384, st: asEndorser }]);
+      out[`the attacker key admitted by the pinned key, with ${label} pinned half`] = rebuild(resignedUnder(attacker), false, [{ under: attacker, st: asSubject }]);
+    }
+    return out;
+  }
   return {
     genuine: g.exp,
     rows: {
@@ -185,6 +235,7 @@ export function es384Forgeries(): {
       'an attacker entry appended, with a forged succession': rebuild(appended(), true),
       'one entry rewritten, with a forged succession': rebuild(resignedUnder((i) => (i === 1 ? attacker : g.es384)), true),
       'an invented record, with a forged succession': rebuild(invented(), true),
+      ...garbageHalves(),
     },
     pin: g.pin,
     edPin: g.edPin,

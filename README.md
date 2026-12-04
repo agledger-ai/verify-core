@@ -715,11 +715,18 @@ What that run assumes depends on the pin:
   this host can compute, a key is trusted only through signatures this host
   computed. The run assumes only the refused signatures over data (entries,
   batch heads, checkpoints, receipts, agent signatures, peer messages, history
-  seals); a key statement whose signature this host refused (a genesis,
-  succession or closure, or a federation key's history) reads exactly as it
-  does outside the run and admits nothing. So entries re-signed under a key
-  of someone else's, with a forged succession whose Ed25519 endorsement this
-  host cannot check, still read `failed`. `uncomputable.assumed` is `'data'`:
+  seals); nothing is assumed about a key statement's refused half. A
+  succession with one half this host refused carries exactly the edge whose
+  own half this host computed and found valid, and only out of a key already
+  trusted at that point of the walk, once every check that needs no
+  computation has passed (an all-zero or wrong-length refused half makes the
+  statement invalid). So the pinned ES384 key reaches the Ed25519 key it took
+  over from through its own half of their succession, while entries
+  re-signed under a key of someone else's, with a forged succession whose
+  Ed25519 endorsement this host cannot check, still read `failed`: the edge
+  into that key is carried only by the refused half. A refused closure is
+  never assumed, and an ML-DSA key is still reached only through an ML-DSA
+  signature. `uncomputable.assumed` is `'data'`:
   nothing was found wrong, and only signatures over data were left unchecked.
 - **No such anchor** (no `trustAnchors`, or every one that names a key here
   is of an algorithm this host refused, such as the pre-move Ed25519 pin on a
@@ -778,11 +785,15 @@ A Server that moved from Ed25519 to ES384 keeps its Ed25519 history, and a
 pin on the ES384 key reaches that history through the succession both keys
 signed. On a FIPS-locked host the Ed25519 half of it cannot be checked, so
 the Ed25519 key is `undecided` rather than anchored or unanchored, and its
-entries are `CHAIN_UNSUPPORTED_ALGORITHM`. Under the ES384 pin alone that
-history reads `failed`, because the ES384 pin is one this host computes and
-the succession's Ed25519 half is not assumed; with both pins it reads
-`unverifiable`, and so it does under the Ed25519 pin alone, the one an
-installer before the move printed, and unpinned. On a host that computes
+entries are `CHAIN_UNSUPPORTED_ALGORITHM`. Under the ES384 pin, alone or
+beside the Ed25519 pin, that history reads `unverifiable` with
+`uncomputable.assumed` `'data'`: the ES384 key's own half of the succession
+reaches the Ed25519 key, and only that key's entry signatures are assumed.
+Under the Ed25519 pin alone, the one an installer before the move printed,
+and unpinned, it reads `unverifiable` with every key statement assumed. A key
+reached only through another refused half (an earlier Ed25519 key, before
+the one the ES384 key succeeded) is not established on this host, and that
+history reads `failed`. On a host that computes
 Ed25519 the same export reads `trusted` under each of those pins.
 
 To actually verify an Ed25519 chain, re-run on a host without the restriction;

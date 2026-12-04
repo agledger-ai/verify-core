@@ -58,6 +58,7 @@ import { STRICT_CBOR_DECODE } from './cbor-strict.js';
 import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 import {
   algorithmByName,
+  isDataOnlyRerun,
   judgingKeyStatements,
   resolveKeyAlgorithm,
   runtimeCanCompute,
@@ -1012,7 +1013,21 @@ function computeKeyTrustOnHost(input: ComputeKeyTrustInput): KeyTrust {
       ...(carries(s.subject, e) ? [{ from: s.subject, to: e, via: s, counts: admissions.get(s.subject) === s && !admittedTwice.has(s.subject) }] : []),
     ];
   };
-  const edges = valid.flatMap(edgesOf);
+  // In a rerun that assumes only refused signatures over data, a statement
+  // with a half this host refused still carries the edges whose own half this
+  // host computed and found valid; nothing is assumed about the refused half.
+  // Every check that needs no computation passed (or the statement would be
+  // invalid), `carries` still holds, and `reach` follows such an edge only
+  // out of a key already trusted. So a Server's ES384 key, pinned, reaches the
+  // Ed25519 key it succeeded through its own half of the succession, while a
+  // forged succession into another key, carried only by its refused Ed25519
+  // half, admits nothing.
+  const computedHalf = (edge: Edge): boolean =>
+    edge.from === edge.via.endorser ? edge.via.check.endorserSigned : edge.via.check.subjectSigned;
+  const partlyComputed = isDataOnlyRerun()
+    ? inWriteOrder.filter((s) => s.check.verdict === 'unverifiable').flatMap(edgesOf).filter(computedHalf)
+    : [];
+  const edges = [...valid.flatMap(edgesOf), ...partlyComputed];
 
   // Distrusted keys and the instant each one's statements stop counting from.
   const distrust = new Set(distrustedKeys.map((d) => d.spkiSha256));

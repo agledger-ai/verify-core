@@ -43,7 +43,7 @@ vi.mock('../primitives.js', async () => {
 
 const { verifyAuditExport } = await import('../audit-export.js');
 const { unverifiableDetail } = await import('../primitives.js');
-const { es384Forgeries, ed25519HistoryEs384Successor, load } = await import('./export-fixtures.js');
+const { es384Forgeries, ed25519HistoryEs384Successor, load, twoEd25519KeysThenEs384 } = await import('./export-fixtures.js');
 type Export = import('../audit-export.js').RecordAuditExportInput;
 
 describe('forgeries under a trust anchor this host computes', () => {
@@ -70,6 +70,48 @@ describe('forgeries under a trust anchor this host computes', () => {
     const r = verifyAuditExport(f.rows['rewritten, with a forged succession']!, { trustAnchors: [f.pin] });
     expect(r.brokenAt).toMatchObject({ code: 'CHAIN_SIGNING_KEY_UNANCHORED' });
     expect(r.brokenAt?.detail).toContain(f.attacker.kid);
+  });
+});
+
+describe('under the ES384 pin alone, a key is trusted through the half of a statement this host computed', () => {
+  for (const [shape, retiredAt] of [['without a closure', undefined], ['with a closure', '2026-12-04T00:00:00.000000Z']] as const) {
+    it(`the genuine pre-move history ${shape} is unverifiable, with only data signatures assumed`, () => {
+      const g = ed25519HistoryEs384Successor({ retiredAt });
+      const before = { ...reruns };
+      const r = verifyAuditExport(g.exp, { trustAnchors: [g.pin] });
+      expect(r.verdict).toBe('unverifiable');
+      expect(reruns.all).toBe(before.all);
+      expect(reruns.data).toBe(before.data + 1);
+      expect(r.uncomputable).toMatchObject({ assumed: 'data', consequences: [] });
+      expect(r.uncomputable.anchorAlgorithms).toBeUndefined();
+      expect(unverifiableDetail(r.uncomputable)).toMatch(/Every key was trusted through signatures this host computed; only signatures over data were left unchecked\./);
+      // The primary run's reading does not change: the Ed25519 key is undecided.
+      expect(r.keyTrust.undecidedKeyIds).toEqual([g.ed25519.kid]);
+    });
+  }
+
+  for (const [label, half] of [['all-zero', new Uint8Array(64)], ['63-byte', new Uint8Array(63).fill(7)]] as const) {
+    it(`a succession whose refused Ed25519 half is ${label} is invalid, not partly computed: the Ed25519 key is not reached, and the result is failed`, () => {
+      const g = ed25519HistoryEs384Successor({ endorserHalf: half });
+      const r = verifyAuditExport(g.exp, { trustAnchors: [g.pin] });
+      expect(r.verdict).toBe('failed');
+      expect(r.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+      expect(r.keyTrust.findings.map((x) => x.code)).toContain('KEY_STATEMENT_INVALID');
+    });
+  }
+
+  it('a two-Ed25519-key history (Ed1 to Ed2 to ES384) is failed: Ed1 is reached from Ed2 only through Ed2\'s refused half, and the report names why', () => {
+    const t = twoEd25519KeysThenEs384();
+    const r = verifyAuditExport(t.exp, { trustAnchors: [t.pin] });
+    expect(r.verdict).toBe('failed');
+    expect(r.brokenAt?.code).toBe('KEY_STATEMENT_INVALID');
+    expect(r.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+    // Ed2 is reached through the ES384 key's own half; its admission is
+    // signed by Ed1, which no step this host computed reaches.
+    const finding = r.keyTrust.findings.find((x) => x.code === 'KEY_STATEMENT_INVALID');
+    expect(finding?.keyId).toBe(t.ed2.kid);
+    expect(finding?.detail).toContain(`signed by ${t.ed1.kid}`);
+    expect(r.entries[0]!.detail).toContain(`Key ${t.ed1.kid} is linked to a pinned anchor only through a key statement signed under an algorithm this host cannot compute`);
   });
 });
 
@@ -129,9 +171,11 @@ describe('checks that need no computation read the same on every host', () => {
     });
   }
 
-  it('a failed result names a failure that is not a could-not-compute, over every fixture here but one', () => {
+  it('a failed result names a failure that is not a could-not-compute, over every fixture here', () => {
     const f = es384Forgeries();
     const g = ed25519HistoryEs384Successor({ retiredAt: '2026-12-04T00:00:00.000000Z' });
+    const open = ed25519HistoryEs384Successor();
+    const t = twoEd25519KeysThenEs384();
     const altered = structuredClone(g.exp);
     altered.entries[1]!.integrity.payloadHash = 'cc'.repeat(32);
     const runs: Array<[Export, string[]]> = [
@@ -139,18 +183,16 @@ describe('checks that need no computation read the same on every host', () => {
       [lastSignedWith(new Uint8Array(64)), []],
       ...[0, 10, 63, 65, 200].map((n) => [lastSignedWith(new Uint8Array(n).fill(7)), []] as [Export, string[]]),
       [altered, [g.edPin]], [altered, [g.pin]], [altered, [g.edPin, g.pin]], [altered, []],
+      ...[g, open].flatMap((h) => [[h.exp, [h.pin]], [h.exp, [h.edPin]], [h.exp, [h.edPin, h.pin]], [h.exp, []]] as Array<[Export, string[]]>),
+      [t.exp, [t.pin]], [t.exp, []],
     ];
+    let failed = 0;
     for (const [exp, anchors] of runs) {
       const r = verifyAuditExport(exp, anchors.length > 0 ? { trustAnchors: anchors } : {});
-      if (r.verdict === 'failed') expect(r.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+      if (r.verdict !== 'failed') continue;
+      failed++;
+      expect(r.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
     }
-    // The one exception: the genuine pre-move history under the ES384 pin
-    // alone. Its Ed25519 key is reached only through the Ed25519 half of the
-    // succession, which a rerun under a pin this host computes does not
-    // assume, so it stays undecided and every failure is a could-not-compute.
-    const r = verifyAuditExport(g.exp, { trustAnchors: [g.pin] });
-    expect(r.verdict).toBe('failed');
-    expect(r.brokenAt?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
-    expect(r.keyTrust.undecidedKeyIds).toEqual([g.ed25519.kid]);
+    expect(failed).toBeGreaterThan(30);
   });
 });
