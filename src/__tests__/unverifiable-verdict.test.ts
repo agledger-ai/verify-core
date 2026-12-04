@@ -28,9 +28,22 @@ vi.mock('node:crypto', async () => {
   };
 });
 
+// Counts the counterfactual reruns, so a test can show one ran.
+const reruns = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../primitives.js', async () => {
+  const actual = await vi.importActual<typeof import('../primitives.js')>('../primitives.js');
+  return {
+    ...actual,
+    verifyAsIfHostComputed: <T>(run: () => T): T => {
+      reruns.count++;
+      return actual.verifyAsIfHostComputed(run);
+    },
+  };
+});
+
 const { verifyAuditExport } = await import('../audit-export.js');
 const { isUnverifiable, unverifiableVerdict, verdictOf, sealedVerdict } = await import('../key-statements.js');
-const { unverifiableDetail } = await import('../primitives.js');
+const { unverifiableDetail, uncomputableNote, verifyAsIfHostComputed, isVerifyingAsIfHostComputed, runtimeCanCompute, algorithmByName, uncomputableAlgorithm } = await import('../primitives.js');
 const { load, resignedUnder, ed25519HistoryEs384Successor } = await import('./export-fixtures.js');
 const { generateKeyPairSync } = await import('node:crypto');
 const { makeKey } = await import('./key-statements-helpers.js');
@@ -55,29 +68,27 @@ function swapEmbeddedKeys(exp: ReturnType<typeof load>, spki: string): void {
 }
 
 describe('isUnverifiable and unverifiableVerdict', () => {
-  const U = 'CHAIN_UNSUPPORTED_ALGORITHM';
-  const host = [{ algorithm: 'Ed25519', cause: 'host' as const }];
-  it('holds only for an invalid result whose every failure is CHAIN_UNSUPPORTED_ALGORITHM under algorithms this host refused', () => {
-    expect(isUnverifiable({ valid: false, failureCodes: [U, U], algorithms: host })).toBe(true);
-    expect(isUnverifiable({ valid: false, failureCodes: [U, 'CHAIN_HASH_MISMATCH'], algorithms: host })).toBe(false);
-    expect(isUnverifiable({ valid: false, failureCodes: [U, 'KEY_STATEMENT_INVALID'], algorithms: host })).toBe(false);
-    expect(isUnverifiable({ valid: false, failureCodes: [], algorithms: host })).toBe(false);
-    expect(isUnverifiable({ valid: true, failureCodes: [U], algorithms: host })).toBe(false);
+  const host = { count: 2, algorithms: [{ algorithm: 'Ed25519', cause: 'host' as const }] };
+  it('holds only for an invalid result with a host-refused check that would be valid had those checks verified', () => {
+    expect(isUnverifiable({ valid: false, uncomputable: host, passesIfComputed: () => true })).toBe(true);
+    expect(isUnverifiable({ valid: false, uncomputable: host, passesIfComputed: () => false })).toBe(false);
+    expect(isUnverifiable({ valid: true, uncomputable: host, passesIfComputed: () => true })).toBe(false);
   });
 
-  it('does not hold when any algorithm behind it is one this build cannot compute, or when none is named', () => {
-    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [{ algorithm: null, cause: 'build' }] })).toBe(false);
-    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [{ algorithm: 'ES512', cause: 'build' }] })).toBe(false);
-    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [...host, { algorithm: null, cause: 'build' }] })).toBe(false);
-    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [] })).toBe(false);
+  it('never runs the rerun without a check this host refused under an algorithm this build supports', () => {
+    const rerun = vi.fn(() => true);
+    expect(isUnverifiable({ valid: false, uncomputable: { count: 0, algorithms: host.algorithms }, passesIfComputed: rerun })).toBe(false);
+    expect(isUnverifiable({ valid: false, uncomputable: { count: 3, algorithms: [{ algorithm: null, cause: 'build' }] }, passesIfComputed: rerun })).toBe(false);
+    expect(isUnverifiable({ valid: false, uncomputable: { count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }] }, passesIfComputed: rerun })).toBe(false);
+    expect(isUnverifiable({ valid: false, uncomputable: { count: 3, algorithms: [] }, passesIfComputed: rerun })).toBe(false);
+    expect(rerun).not.toHaveBeenCalled();
   });
 
   it('takes precedence over the unanchored readings, and does not run them when it holds', () => {
     const otherwise = vi.fn(() => 'unanchored' as const);
-    expect(unverifiableVerdict({ valid: false, failureCodes: [U], algorithms: host }, otherwise)).toBe('unverifiable');
+    expect(unverifiableVerdict({ valid: false, uncomputable: host, passesIfComputed: () => true }, otherwise)).toBe('unverifiable');
     expect(otherwise).not.toHaveBeenCalled();
-    expect(unverifiableVerdict({ valid: false, failureCodes: ['CHAIN_SIGNING_KEY_UNANCHORED'], algorithms: host }, otherwise)).toBe('unanchored');
-    expect(unverifiableVerdict({ valid: false, failureCodes: [U], algorithms: [{ algorithm: null, cause: 'build' }] }, () => 'failed')).toBe('failed');
+    expect(unverifiableVerdict({ valid: false, uncomputable: host, passesIfComputed: () => false }, otherwise)).toBe('unanchored');
   });
 });
 
@@ -112,11 +123,69 @@ describe('verifyAuditExport on a host whose runtime refuses Ed25519', () => {
     expect(r.keyTrust.findings).toEqual([]);
     expect(r.keyTrust.successorPins).toEqual([]);
     expect(r.entries.every((e) => e.code === 'CHAIN_UNSUPPORTED_ALGORITHM')).toBe(true);
-    expect(r.uncomputable).toEqual({ count: r.totalEntries, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }] });
+    // Each entry, and each half of a key statement Ed25519 signed.
+    expect(r.uncomputable).toEqual({ count: r.totalEntries + 2, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }], consequences: [] });
     // Without the could-not-compute rule: no anchored signature, the pin is
     // met (the ES384 key is anchored), no successor pins, so `failed`.
     expect(r.keyTrust.status).toBe('no_anchored_signature');
     expect(sealedVerdict(verdictOf(r), r.historySeal)).toBe('failed');
+  });
+
+  describe('a Server that moved from Ed25519 to ES384, under every pin', () => {
+    const RETIRED = '2026-12-04T00:00:00.000000Z';
+    const shapes = {
+      'Ed25519 history with a closure': () => ed25519HistoryEs384Successor({ retiredAt: RETIRED }),
+      'ES384 entries after the Ed25519 key retired': () => ed25519HistoryEs384Successor({ retiredAt: '2026-09-03T00:00:00.000000Z', entriesUnder: 'ES384' }),
+    };
+    for (const [shape, build] of Object.entries(shapes)) {
+      it(`${shape}: the Ed25519 pin alone, whose own statements this host refused, is unverifiable`, () => {
+        const f = build();
+        const before = reruns.count;
+        const r = verifyAuditExport(f.exp, { trustAnchors: [f.edPin] });
+        expect(reruns.count).toBe(before + 1);
+        expect(r.valid).toBe(false);
+        // Findings follow from the refused statements, and the result says so.
+        expect(r.keyTrust.findings.map((x) => x.code)).toContain('KEY_CLOSURE_INVALID');
+        expect(r.uncomputable.consequences).toContain('KEY_CLOSURE_INVALID');
+        expect(r.verdict).toBe('unverifiable');
+        expect(unverifiableDetail(r.uncomputable)).toMatch(/The other findings listed \(.*KEY_CLOSURE_INVALID.*\) follow from those checks: with them verified, nothing fails\./);
+      });
+
+      it(`${shape}: the ES384 pin, both pins, and none are not failed`, () => {
+        const f = build();
+        for (const pins of [[f.pin], [f.pin, f.edPin], []]) {
+          const r = verifyAuditExport(f.exp, pins.length > 0 ? { trustAnchors: pins } : {});
+          expect(r.verdict).not.toBe('failed');
+          expect(r.uncomputable.consequences).toEqual([]);
+        }
+      });
+
+      it(`${shape}: an altered entry hash beside them, under the Ed25519 pin, is failed`, () => {
+        const f = build();
+        f.exp.entries[1]!.integrity.payloadHash = 'cc'.repeat(32);
+        const r = verifyAuditExport(f.exp, { trustAnchors: [f.edPin] });
+        expect(r.verdict).toBe('failed');
+        expect(r.uncomputable.consequences).toEqual([]);
+      });
+
+      it(`${shape}: the key the entries are signed under swapped for one this build cannot compute, under the Ed25519 pin, is failed`, () => {
+        const f = build();
+        const signer = shape.startsWith('ES384') ? f.es384 : f.ed25519;
+        (f.exp.exportMetadata.signingPublicKeys as Record<string, string>)[signer.kid] = foreignKey('x25519');
+        expect(verifyAuditExport(f.exp, { trustAnchors: [f.edPin] }).verdict).toBe('failed');
+      });
+    }
+  });
+
+  it('a failed result names the first break that is not a could-not-compute, and keeps counting those', () => {
+    const exp = load('valid.json');
+    exp.entries[2]!.integrity.payloadHash = 'ab'.repeat(32);
+    const r = verifyAuditExport(exp);
+    expect(r.verdict).toBe('failed');
+    expect(r.entries[0]?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+    expect(r.brokenAt).toMatchObject({ position: r.entries[2]!.position, code: 'CHAIN_HASH_MISMATCH' });
+    expect(r.uncomputable.count).toBeGreaterThan(0);
+    expect(uncomputableNote(r.uncomputable)).toMatch(/^Beside that, \d+ signature checks under Ed25519 could not be computed on this host \(CHAIN_UNSUPPORTED_ALGORITHM\): not checked here, so neither verified nor refuted\.$/);
   });
 
   it('a real hash mismatch beside the could-not-compute failures is failed', () => {
@@ -158,7 +227,7 @@ describe('verifyAuditExport on a host whose runtime refuses Ed25519', () => {
     expect(r.entries[2]).toMatchObject({ valid: true, signature: 'ok' });
     expect(r.verifiedEntries).toBe(1);
     expect(r.verdict).toBe('unverifiable');
-    expect(r.uncomputable).toEqual({ count: 2, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }] });
+    expect(r.uncomputable).toEqual({ count: 2, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }], consequences: [] });
   });
 });
 
@@ -174,7 +243,7 @@ describe('verifyAuditExport over a key this build cannot compute', () => {
     const r = verifyAuditExport(exp);
     expect(r.valid).toBe(false);
     expect(r.verdict).toBe('failed');
-    expect(r.uncomputable).toEqual({ count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }] });
+    expect(r.uncomputable).toEqual({ count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }], consequences: [] });
     expect(r.brokenAt?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
     expect(r.brokenAt?.detail).toMatch(/[Uu]pgrade/);
   });
@@ -224,5 +293,21 @@ describe('unverifiableDetail', () => {
     const one = unverifiableDetail({ count: 1, algorithms: [] });
     expect(one).toMatch(/^1 signature check could not be computed/);
     expect(one).toMatch(/upgrade the verifier or Node\.js/);
+  });
+});
+
+describe('verifyAsIfHostComputed', () => {
+  it('changes only the host refusals, only inside the call, and withdraws on a throw', () => {
+    const ed = algorithmByName('Ed25519')!;
+    const es512 = algorithmByName('ES512')!;
+    const edKey = makeKey('Ed25519').publicKey;
+    expect(runtimeCanCompute(ed)).toBe(false);
+    expect(verifyAsIfHostComputed(() => [runtimeCanCompute(ed), runtimeCanCompute(es512), isVerifyingAsIfHostComputed(), uncomputableAlgorithm(edKey)])).toEqual([true, false, true, { algorithm: 'Ed25519', cause: 'host' }]);
+    expect(() => verifyAsIfHostComputed(() => {
+      throw new Error('inside');
+    })).toThrow('inside');
+    expect(isVerifyingAsIfHostComputed()).toBe(false);
+    expect(runtimeCanCompute(ed)).toBe(false);
+    expect(uncomputableAlgorithm(edKey)).toEqual({ algorithm: 'Ed25519', cause: 'host' });
   });
 });

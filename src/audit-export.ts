@@ -41,7 +41,7 @@ import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
-import { decodeCoseSign1, decodePredicate, uncomputableAlgorithms, type AgentPublicKeyJwk, type Uncomputable } from './primitives.js';
+import { decodeCoseSign1, decodePredicate, isVerifyingAsIfHostComputed, uncomputableAlgorithms, verifyAsIfHostComputed, type AgentPublicKeyJwk, type Uncomputable } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
 import {
   type CheckpointEvidenceInput,
@@ -506,11 +506,13 @@ export interface VerifyExportResult {
    * this rather than `valid` alone: a valid result with no `trustAnchors`, or
    * none that anchored a signature, is `unanchored`, which is not a trusted
    * verdict. So is a pinned result that failed only because the pin anchored
-   * no signature (`valid: false`; see `verdictOf`). A result whose only
-   * failures are signatures under algorithms this build supports and this
-   * host refused to compute is `unverifiable` (`valid: false`; see
-   * `unverifiableVerdict`): nothing was found wrong, and nothing was verified.
-   * One under an algorithm this build cannot compute stays `failed`.
+   * no signature (`valid: false`; see `verdictOf`). A result that
+   * would be valid had the signature checks this host refused, under
+   * algorithms this build supports, verified is `unverifiable` (`valid: false`;
+   * see `isUnverifiable`): nothing was found wrong, and nothing was verified.
+   * A check under an algorithm this build cannot compute stays a failure. On a
+   * `failed` result, `brokenAt` is the first failure that is not a check this
+   * host or build could not compute.
    */
   verdict: Verdict;
 }
@@ -764,7 +766,7 @@ export function verifyAuditExport(
     }),
     keys,
   );
-  const brokenAt = chain.brokenAt
+  const firstBreak = chain.brokenAt
     ? { position: chain.brokenAt.position, code: chain.brokenAt.code, detail: chain.brokenAt.detail }
     : registryFinding
       ? { position: 0, code: registryFinding.code, detail: registryFinding.detail }
@@ -777,15 +779,38 @@ export function verifyAuditExport(
     ...keyTrust.findings.map((f) => f.code),
     ...[identity.finding, checkpoint.finding, count.finding, receipts.finding].flatMap((f) => (f !== undefined ? [f.code] : [])),
   ];
-  const uncomputableCount = failureCodes.filter((c) => c === 'CHAIN_UNSUPPORTED_ALGORITHM').length;
+  // Every signature check that could not be computed: the failures that say
+  // so, and the key statements the walk could not check (which are not
+  // failures of their own; what they leave unreached is).
+  const uncomputableCount = failureCodes.filter((c) => c === UNSUPPORTED).length + (trust?.statements.unverifiable ?? 0);
+  const algorithms = uncomputableCount === 0 ? [] : uncomputableAlgorithms([
+    ...[...keys.values()].map((k) => k.spkiBase64),
+    ...trustKeysOf(exportData, options).map((k) => k.publicKey),
+    ...(agentKeys?.values() ?? []),
+    ...[...(federationKeys?.values() ?? [])].flatMap((list) => list.map((k) => k.publicKey)),
+  ]);
+  // A counterfactual rerun (see verifyAsIfHostComputed) reads only `valid`,
+  // so it takes no verdict of its own and runs no rerun of its own.
+  const verdict: Verdict = isVerifyingAsIfHostComputed()
+    ? (valid ? 'unanchored' : 'failed')
+    : unverifiableVerdict(
+      { valid, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => verifyAsIfHostComputed(() => verifyAuditExport(exportData, given).valid) },
+      () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
+        const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
+        return verifyAuditExport(exportData, unpinned).valid;
+      }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal),
+    );
   const uncomputable: Uncomputable = {
     count: uncomputableCount,
-    algorithms: uncomputableCount === 0 ? [] : uncomputableAlgorithms([
-      ...[...keys.values()].map((k) => k.spkiBase64),
-      ...(agentKeys?.values() ?? []),
-      ...[...(federationKeys?.values() ?? [])].flatMap((list) => list.map((k) => k.publicKey)),
-    ]),
+    algorithms,
+    consequences: verdict === 'unverifiable' ? [...new Set(failureCodes.filter((c) => c !== UNSUPPORTED))] : [],
   };
+  // On a failed result the break named is the first one that is not a check
+  // this host or build could not compute; those are summed up in
+  // `uncomputable`. Where nothing else failed, the first of them stands.
+  const brokenAt = verdict === 'failed' && firstBreak?.code === UNSUPPORTED
+    ? firstRefutation(chain.entries, keyTrust.findings, [identity.finding, checkpoint.finding, count.finding, receipts.finding]) ?? firstBreak
+    : firstBreak;
   return {
     valid,
     totalEntries: chain.totalEntries,
@@ -817,11 +842,28 @@ export function verifyAuditExport(
     receipts: receipts.counts,
     keyTrust,
     uncomputable,
-    verdict: unverifiableVerdict({ valid, failureCodes, algorithms: uncomputable.algorithms }, () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
-      const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
-      return verifyAuditExport(exportData, unpinned).valid;
-    }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal)),
+    verdict,
   };
+}
+
+const UNSUPPORTED = 'CHAIN_UNSUPPORTED_ALGORITHM';
+
+/**
+ * The first failure that is not a signature check this host or build could not
+ * compute: the first such entry, else the first such key-statement finding (at
+ * position 0), else the first such export-level finding. Undefined when every
+ * failure is one of those.
+ */
+function firstRefutation(
+  entries: ReadonlyArray<{ position: number; failure?: { code: FailureCode; detail: string } }>,
+  findings: ReadonlyArray<{ code: FailureCode; detail: string }>,
+  others: ReadonlyArray<NonNullable<VerifyExportResult['brokenAt']> | undefined>,
+): VerifyExportResult['brokenAt'] | undefined {
+  const entry = entries.find((e) => e.failure !== undefined && e.failure.code !== UNSUPPORTED);
+  if (entry?.failure !== undefined) return { position: entry.position, code: entry.failure.code, detail: entry.failure.detail };
+  const finding = findings.find((f) => f.code !== UNSUPPORTED);
+  if (finding !== undefined) return { position: 0, code: finding.code, detail: finding.detail };
+  return others.find((f) => f !== undefined && f.code !== UNSUPPORTED);
 }
 
 /**
@@ -1029,7 +1071,7 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
     checkpointEvidence: { position: null, state: 'absent' },
     receipts: { present: 0, verified: 0 },
     keyTrust: reportKeyTrust(new Map(), null, null),
-    uncomputable: { count: 0, algorithms: [] },
+    uncomputable: { count: 0, algorithms: [], consequences: [] },
     verdict: 'failed',
   };
 }

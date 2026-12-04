@@ -177,7 +177,7 @@ export function declaredKeyAlgorithm(spkiDer: Uint8Array): KeyAlgorithm | null {
  */
 function runtimeRefusedKey(publicKeyBase64: string): KeyAlgorithm | null {
   const declared = declaredKeyAlgorithm(Buffer.from(publicKeyBase64, 'base64'));
-  return declared !== null && !runtimeCanCompute(declared) ? declared : null;
+  return declared !== null && !hostComputes(declared) ? declared : null;
 }
 
 /** Small memo: a registry holds a handful of keys but chains hold millions of entries. */
@@ -197,6 +197,15 @@ const KEY_ALG_CACHE_MAX = 256;
 export function resolveKeyAlgorithm(
   publicKeyBase64: string,
 ): KeyAlgorithm | 'unparseable' | 'unrecognized' {
+  const resolved = resolveOnHost(publicKeyBase64);
+  // Inside verifyAsIfHostComputed, a key this host refused to load resolves to
+  // the algorithm its bytes declare (Ed25519 or ML-DSA, by structure). Never
+  // cached: the cache holds only what the host itself answered.
+  if (resolved === 'unparseable' && assumeHostRefusedVerified) return runtimeRefusedKey(publicKeyBase64) ?? resolved;
+  return resolved;
+}
+
+function resolveOnHost(publicKeyBase64: string): KeyAlgorithm | 'unparseable' | 'unrecognized' {
   const cached = KEY_ALG_CACHE.get(publicKeyBase64);
   if (cached !== undefined) return cached;
   let resolved: KeyAlgorithm | 'unparseable' | 'unrecognized';
@@ -217,6 +226,8 @@ export function resolveKeyAlgorithm(
   KEY_ALG_CACHE.set(publicKeyBase64, resolved);
   return resolved;
 }
+
+
 
 // --- Ed25519 verification (raw bytes) ---
 
@@ -276,6 +287,10 @@ function dispatchVerify(
   input: Uint8Array,
   signature: Uint8Array,
 ): boolean {
+  // Inside verifyAsIfHostComputed, a check this host refused (its known-answer
+  // test already ran and failed) reads as verified. The known-answer test
+  // itself never lands here: it runs only while the cache holds no answer.
+  if (assumeHostRefusedVerified && keyAlg.verifiable && RUNTIME_SUPPORT_CACHE.get(keyAlg) === false) return true;
   const keyObj = createPublicKey({
     key: Buffer.from(publicKeyBase64, 'base64'),
     format: 'der',
@@ -378,6 +393,15 @@ const RUNTIME_SUPPORT_CACHE = new Map<KeyAlgorithm, boolean>();
  * as tamper evidence.
  */
 export function runtimeCanCompute(keyAlg: KeyAlgorithm): boolean {
+  if (hostComputes(keyAlg)) return true;
+  return assumeHostRefusedVerified && keyAlg.verifiable && ALGORITHM_KATS.has(keyAlg);
+}
+
+/**
+ * The host's own answer for `keyAlg`, from the known-answer test, whatever
+ * {@link verifyAsIfHostComputed} assumes.
+ */
+function hostComputes(keyAlg: KeyAlgorithm): boolean {
   if (!keyAlg.verifiable) return false;
   const kat = ALGORITHM_KATS.get(keyAlg);
   // Unreachable for table entries (the import-time assertion above). A caller
@@ -468,14 +492,22 @@ export interface UncomputableAlgorithm {
 }
 
 /**
- * The signature checks of a result that could not be computed
- * (`CHAIN_UNSUPPORTED_ALGORITHM`), counted over the whole artifact, and the
- * algorithms of its keys this host or build cannot compute. `count` 0 means
- * every signature reached was computed.
+ * The signature checks of a result that could not be computed, counted over
+ * the whole artifact (each `CHAIN_UNSUPPORTED_ALGORITHM`, and each key
+ * statement the walk could not check), and the algorithms of its keys this
+ * host or build cannot compute. `count` 0 means every signature reached was
+ * computed.
  */
 export interface Uncomputable {
   count: number;
   algorithms: UncomputableAlgorithm[];
+  /**
+   * On an `unverifiable` result, every other failure code it lists (such as
+   * KEY_CLOSURE_INVALID or CHAIN_SIGNING_KEY_UNANCHORED): each follows from
+   * the checks this host could not compute, since with them verified nothing
+   * fails. Empty on any other verdict.
+   */
+  consequences: string[];
 }
 
 /**
@@ -484,14 +516,55 @@ export interface Uncomputable {
  * are not a public key at all (which is tamper class, not a gap).
  */
 export function uncomputableAlgorithm(publicKeyBase64: string): UncomputableAlgorithm | null {
-  const keyAlg = resolveKeyAlgorithm(publicKeyBase64);
+  const keyAlg = resolveOnHost(publicKeyBase64);
   if (typeof keyAlg !== 'object') {
     const refused = runtimeRefusedKey(publicKeyBase64);
     if (refused) return { algorithm: refused.name, cause: 'host' };
     return keyAlg === 'unrecognized' ? { algorithm: null, cause: 'build' } : null;
   }
   if (!keyAlg.verifiable) return { algorithm: keyAlg.name, cause: 'build' };
-  return runtimeCanCompute(keyAlg) ? null : { algorithm: keyAlg.name, cause: 'host' };
+  return hostComputes(keyAlg) ? null : { algorithm: keyAlg.name, cause: 'host' };
+}
+
+/**
+ * Set only for the duration of {@link verifyAsIfHostComputed}. Module state,
+ * which is sound because every verifier in this package, and in
+ * `@agledger/verify`, is synchronous: nothing else runs while it is set.
+ */
+let assumeHostRefusedVerified = false;
+
+/**
+ * Run `run` as though every signature check this host refused under an
+ * algorithm this build supports had verified, and return what it returns.
+ * The counterfactual behind the `unverifiable` verdict (see
+ * `unverifiableVerdict`): a result is unverifiable only when the same input,
+ * re-verified this way, is valid.
+ *
+ * Only the host's refusals change. "Refused" is this build's own known-answer
+ * test of the algorithm on this host, which nothing in an artifact can change,
+ * so on a host that computes every algorithm this build supports, `run`
+ * behaves exactly as it would outside. A key of a type this build cannot
+ * compute still cannot be computed, a signature that was checked and did not
+ * verify still does not, and hash, link and count checks run as they are.
+ *
+ * For verifiers built on this package. `run` must be synchronous; the
+ * assumption is withdrawn when it returns or throws, and never outlives it. A
+ * result read inside it is a counterfactual and must never be reported as a
+ * verification.
+ */
+export function verifyAsIfHostComputed<T>(run: () => T): T {
+  const outer = assumeHostRefusedVerified;
+  assumeHostRefusedVerified = true;
+  try {
+    return run();
+  } finally {
+    assumeHostRefusedVerified = outer;
+  }
+}
+
+/** Whether the caller is inside {@link verifyAsIfHostComputed}. */
+export function isVerifyingAsIfHostComputed(): boolean {
+  return assumeHostRefusedVerified;
 }
 
 /**
@@ -518,7 +591,7 @@ export function uncomputableAlgorithms(publicKeys: Iterable<string>): Uncomputab
  * only where the verdict is `unverifiable`: it says nothing was found wrong,
  * which a `failed` result does not support.
  */
-export function unverifiableDetail(uncomputable: Uncomputable): string {
+export function unverifiableDetail(uncomputable: Pick<Uncomputable, 'count' | 'algorithms'> & { consequences?: readonly string[] }): string {
   const { count, algorithms } = uncomputable;
   const name = (a: UncomputableAlgorithm): string => a.algorithm ?? 'an algorithm this build does not recognize';
   const host = algorithms.filter((a) => a.cause === 'host');
@@ -532,11 +605,34 @@ export function unverifiableDetail(uncomputable: Uncomputable): string {
     parts.push(`This verifier build supports ${name(a)}, but this HOST RUNTIME refused to compute it${runtimeRefusalCause(name(a))}`);
   }
   if (build.length > 0) parts.push(`This verifier build cannot compute ${listOf(build.map(name))}.`);
+  const { consequences = [] } = uncomputable;
+  if (consequences.length > 0) {
+    parts.push(
+      `The other findings listed (${listOf(consequences)}) follow from those checks: with them verified, nothing fails. They are listed, and they are not evidence of tampering.`,
+    );
+  }
   parts.push('Nothing was found wrong and nothing was verified: those signatures were never checked, so the chain is neither verified nor refuted. This is NOT tamper evidence, and it is not a pass.');
   if (host.length > 0) parts.push(`Re-run the verification on a host whose runtime computes ${listOf(host.map(name))}; the input is portable and the verification is offline.`);
   if (build.length > 0) parts.push('Upgrade the verifier to a build that computes it, and verify again.');
   if (algorithms.length === 0) parts.push('Re-run the verification on a host whose runtime computes the algorithm, or upgrade the verifier or Node.js.');
   return parts.join(' ');
+}
+
+/**
+ * The line a `failed` result shows for the signature checks it could not
+ * compute, beside the failure it names: how many, under which algorithms, and
+ * that they were not checked here. Empty when there were none. A `failed`
+ * result has a real failure, so this line never says nothing was found wrong.
+ */
+export function uncomputableNote(uncomputable: Pick<Uncomputable, 'count' | 'algorithms'>): string {
+  const { count, algorithms } = uncomputable;
+  if (count === 0) return '';
+  const name = (a: UncomputableAlgorithm): string => a.algorithm ?? 'an algorithm this build does not recognize';
+  const under = algorithms.length > 0 ? ` under ${listOf(algorithms.map(name))}` : '';
+  const host = algorithms.some((a) => a.cause === 'host');
+  const build = algorithms.some((a) => a.cause === 'build');
+  const where = host && build ? 'on this host or by this verifier build' : build ? 'by this verifier build' : 'on this host';
+  return `Beside that, ${count} signature check${count === 1 ? '' : 's'}${under} could not be computed ${where} (CHAIN_UNSUPPORTED_ALGORITHM): not checked here, so neither verified nor refuted.`;
 }
 
 function listOf(items: readonly string[]): string {

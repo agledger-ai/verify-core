@@ -57,10 +57,10 @@ Read `verdict` rather than `valid`: a valid result with no `trustAnchors` is
 - `unanchored`: every check passed, but nothing you pinned backs it (see
   "Anchoring keys"). Also a pinned result that fails only because the pin was
   not met, or only because the pin predates the move to ML-DSA.
-- `unverifiable`: `valid` is false, and every failure is a signature under
-  an algorithm this build supports and this host refused to compute
-  (`CHAIN_UNSUPPORTED_ALGORITHM`). Nothing was found wrong and nothing was
-  verified (see "Verifying on a FIPS-locked host").
+- `unverifiable`: `valid` is false, this host refused to compute signatures
+  under an algorithm this build supports, and the result would be valid if
+  the checks this host refused had verified. Nothing was found wrong and
+  nothing was verified (see "Verifying on a FIPS-locked host").
 - `failed`: anything else that failed. A real failure anywhere (a hash
   mismatch, a signature that was checked and did not verify, a key-statement
   finding, a count that does not hold) is `failed`, whatever else is
@@ -697,26 +697,40 @@ failure. The two are kept apart because "I could not check this" and "I
 checked this and it failed" lead to opposite conclusions, and only one of them
 is grounds for a tamper investigation.
 
-When every failure of a result is one of these, and every algorithm behind
-them is one this build supports and this host refused, its `verdict` is
-`unverifiable`: nothing was found wrong and nothing was verified. `valid`
-stays false, because an unverified chain is not a verified one, and every
-failure is still listed in `entries` and `brokenAt`. Anything else failing
-beside them makes the verdict `failed`.
+When this host refused signature checks under an algorithm this build
+supports, the verifier runs the same input again with the same options, as
+though exactly those checks had verified. If that run is valid, the `verdict`
+is `unverifiable`: nothing was found wrong and nothing was verified. Nothing
+else is assumed in that run: a key of a type this build cannot compute still
+cannot be computed, a signature that was checked and did not verify still
+fails, and hash, link and count checks run as they are, so any of those makes
+the verdict `failed`. `valid` stays false, because an unverified chain is not
+a verified one, and every failure is still listed in `entries`.
+
+A finding that follows only from a refused check is listed too: pinned on an
+Ed25519 key on a FIPS-locked host, the key statements that key signed cannot
+be checked, so the walk does not reach the keys after it, and their closures
+and entries read `KEY_CLOSURE_INVALID` or `CHAIN_SIGNING_KEY_UNANCHORED`.
+`uncomputable.consequences` names those codes on an `unverifiable` result,
+and the sentence says they follow from the checks this host could not compute.
 
 The verdict is reserved for a refusal the verifier establishes on this host
 itself: whether the host computes an algorithm is decided by this build's own
 known-answer test, which nothing in the export can change. So on a host that
-computes every algorithm this build supports, no export reads `unverifiable`.
-A key of a type this build cannot compute (an unrecognized key type, or
-ES512 or ES256K) is something the export alone asserts, so a result with one
-among its keys reads `failed`, with the detail on each entry saying to upgrade
-the verifier.
+computes every algorithm this build supports, the second run never starts and
+no export reads `unverifiable`. A key of a type this build cannot compute (an
+unrecognized key type, or ES512 or ES256K) is something the export alone
+asserts, so a result whose checks under one fail reads `failed`, with the
+detail on each entry saying to upgrade the verifier.
 
 `result.uncomputable` counts the signature checks that could not be computed
-and names the algorithms behind them, each with its cause (`host`: this build
-supports it and the runtime refused it; `build`: this build cannot compute
-it), on any verdict. Where the verdict is `unverifiable`,
+(entries, batch heads, checkpoints, receipts, agent signatures, peer messages,
+and key statements) and names the algorithms behind them, each with its cause
+(`host`: this build supports it and the runtime refused it; `build`: this
+build cannot compute it), on any verdict. On a `failed` result, `brokenAt` is
+the first failure that is not one of these, and `uncomputableNote(result.uncomputable)`
+gives the line to show beside it. Where the verdict is `unverifiable`,
+`brokenAt` is the first check that could not be computed, and
 `unverifiableDetail(result.uncomputable)` gives the sentence to show:
 
 ```ts
@@ -729,13 +743,15 @@ if (result.verdict === 'unverifiable') {
 }
 ```
 
-The same holds under a pin. A Server that moved from Ed25519 to ES384 keeps
+The same holds under any pin. A Server that moved from Ed25519 to ES384 keeps
 its Ed25519 history, and a pin on the ES384 key reaches that history through
 the succession both keys signed. On a FIPS-locked host the Ed25519 half of it
-cannot be checked, so the Ed25519 key is `undecided` rather than
-anchored or unanchored, its entries are `CHAIN_UNSUPPORTED_ALGORITHM`, and the
-verdict is `unverifiable`. On a host that computes Ed25519 the same export and
-pin read `trusted`.
+cannot be checked, so the Ed25519 key is `undecided` rather than anchored or
+unanchored, its entries are `CHAIN_UNSUPPORTED_ALGORITHM`, and the verdict is
+`unverifiable`. A pin on the Ed25519 key alone, the one an installer before
+the move printed, reads `unverifiable` too, with the findings above listed as
+its consequences. On a host that computes Ed25519 the same export reads
+`trusted` under each of those pins.
 
 To actually verify an Ed25519 chain, re-run on a host without the restriction;
 the export and keys are portable and the verification is entirely offline, so

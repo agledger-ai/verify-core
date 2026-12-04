@@ -93,20 +93,32 @@ export function underAdmittedKey(): { exp: RecordAuditExportInput; pin: string; 
  * and the export's entries signed under the Ed25519 key. Pin `pin` (the ES384
  * key): a host that computes Ed25519 reads it trusted.
  */
-export function ed25519HistoryEs384Successor(): { exp: RecordAuditExportInput; pin: string; ed25519: TestKey; es384: TestKey } {
+export function ed25519HistoryEs384Successor(
+  opts: { retiredAt?: string; entriesUnder?: 'Ed25519' | 'ES384' } = {},
+): { exp: RecordAuditExportInput; pin: string; edPin: string; ed25519: TestKey; es384: TestKey } {
   const ed25519 = makeKey('Ed25519');
   const es384 = makeKey('ES384');
   const genesis = statement('genesis', ed25519, { signers: [ed25519], activatedAt: T0 });
   const succ = statement('succession', es384, { endorser: ed25519, signers: [ed25519, es384], activatedAt: T1 });
-  const exp = resignedUnder(ed25519);
+  // The closure the ES384 key signs for the Ed25519 key it took over from.
+  const closure = opts.retiredAt === undefined
+    ? undefined
+    : statement('closure', ed25519, { endorser: es384, signers: [es384], activatedAt: T0, retiredAt: opts.retiredAt, createdAt: opts.retiredAt });
+  const exp = resignedUnder(opts.entriesUnder === 'ES384' ? es384 : ed25519);
   const m = exp.exportMetadata;
   delete m.checkpointEvidence;
   m.signingPublicKeys = { [ed25519.kid]: ed25519.publicKey, [es384.kid]: es384.publicKey };
-  m.signingKeyWindows = { [ed25519.kid]: { activatedAt: ms(T0), retiredAt: null }, [es384.kid]: { activatedAt: ms(T1), retiredAt: null } };
+  m.signingKeyWindows = {
+    [ed25519.kid]: { activatedAt: ms(T0), retiredAt: opts.retiredAt === undefined ? null : ms(opts.retiredAt) },
+    [es384.kid]: { activatedAt: ms(T1), retiredAt: null },
+  };
   m.anchoredFrom = `sha256:${es384.digest}`;
   m.signingKeyStatements = {
-    [ed25519.kid]: [published(genesis, '2026-09-01T00:00:00.000100Z')],
+    [ed25519.kid]: [
+      published(genesis, '2026-09-01T00:00:00.000100Z'),
+      ...(closure === undefined ? [] : [published(closure, `${opts.retiredAt!.slice(0, 23)}100Z`)]),
+    ],
     [es384.kid]: [published(succ, '2026-09-02T00:00:00.000100Z')],
   };
-  return { exp, pin: `sha256:${es384.digest}`, ed25519, es384 };
+  return { exp, pin: `sha256:${es384.digest}`, edPin: `sha256:${ed25519.digest}`, ed25519, es384 };
 }

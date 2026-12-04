@@ -1,7 +1,25 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { verifyAuditExport } from '../audit-export.js';
-import { load } from './export-fixtures.js';
+
+// Counts the counterfactual reruns, which a capable host must never start.
+const reruns = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../primitives.js', async () => {
+  const actual = await vi.importActual<typeof import('../primitives.js')>('../primitives.js');
+  return {
+    ...actual,
+    verifyAsIfHostComputed: <T>(run: () => T): T => {
+      reruns.count++;
+      return actual.verifyAsIfHostComputed(run);
+    },
+  };
+});
+
+const { verifyAuditExport } = await import('../audit-export.js');
+const { load, ed25519HistoryEs384Successor } = await import('./export-fixtures.js');
+
+beforeEach(() => {
+  reruns.count = 0;
+});
 
 /**
  * On a host that computes every algorithm this build supports, no export reads
@@ -38,7 +56,29 @@ describe('an altered export whose embedded key is swapped for one this build can
       expect(r.valid).toBe(false);
       expect(r.verdict).toBe('failed');
       expect(r.uncomputable.algorithms.every((a) => a.cause === 'build')).toBe(true);
+      expect(reruns.count).toBe(0);
     });
   }
 });
 
+
+describe('on a host that computes every algorithm this build supports', () => {
+  const RETIRED = '2026-12-04T00:00:00.000000Z';
+  it('a Server that moved from Ed25519 to ES384 reads as before under every pin, and no counterfactual rerun starts', () => {
+    for (const f of [
+      ed25519HistoryEs384Successor({ retiredAt: RETIRED }),
+      ed25519HistoryEs384Successor({ retiredAt: '2026-09-03T00:00:00.000000Z', entriesUnder: 'ES384' }),
+    ]) {
+      expect(verifyAuditExport(f.exp).verdict).toBe('unanchored');
+      for (const pins of [[f.edPin], [f.pin], [f.pin, f.edPin]]) {
+        const r = verifyAuditExport(f.exp, { trustAnchors: pins });
+        expect(r.verdict).toBe('trusted');
+        expect(r.uncomputable).toEqual({ count: 0, algorithms: [], consequences: [] });
+      }
+      const altered = structuredClone(f.exp);
+      altered.entries[1]!.integrity.payloadHash = 'cc'.repeat(32);
+      expect(verifyAuditExport(altered, { trustAnchors: [f.edPin] }).verdict).toBe('failed');
+    }
+    expect(reruns.count).toBe(0);
+  });
+});

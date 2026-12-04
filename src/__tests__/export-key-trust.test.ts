@@ -56,7 +56,7 @@ describe('verifyAuditExport with trustAnchors', () => {
     const r = verifyAuditExport(exp, { trustAnchors: [pin] });
     expect(r.valid).toBe(true);
     expect(r.verdict).toBe('trusted');
-    expect(r.uncomputable).toEqual({ count: 0, algorithms: [] });
+    expect(r.uncomputable).toEqual({ count: 0, algorithms: [], consequences: [] });
   });
 
   it('pinned on another key, an untampered export is unanchored, not failed: the pin was not met, nothing was tampered with', () => {

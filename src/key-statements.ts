@@ -63,7 +63,7 @@ import {
   sha256Hex,
   verifySignatureBytes,
   type KeyAlgorithm,
-  type UncomputableAlgorithm,
+  type Uncomputable,
 } from './primitives.js';
 import { instantMs, instantUs, rfc3339Ms } from './instant.js';
 import { assertKnownOptions } from './options.js';
@@ -1678,48 +1678,43 @@ export type KeyTrustStatus = 'walked' | 'no_anchor' | 'no_anchored_signature';
  * anchored a signature (`keyTrust.status: 'walked'`), and `unanchored` when it
  * is valid but rests on nothing pinned, or when the only thing that failed is
  * that nothing is signed by a key the pinned trustAnchors anchor (see
- * {@link verdictOf}). `unverifiable` when it is not valid and every failure is
- * a signature under an algorithm this build supports and this host refused to
- * compute (`CHAIN_UNSUPPORTED_ALGORITHM`, cause `host`): nothing was found
- * wrong and nothing was verified (see {@link unverifiableVerdict}). Read this rather than `valid`
+ * {@link verdictOf}). `unverifiable` when it is not valid and would be valid
+ * if the signature checks this host refused, under algorithms this build
+ * supports, had verified: nothing was found wrong and nothing was verified
+ * (see {@link isUnverifiable}). Read this rather than `valid`
  * alone: a valid result with no `trustAnchors` is `unanchored`.
  */
 export type Verdict = 'trusted' | 'unanchored' | 'unverifiable' | 'failed';
 
 /**
- * Whether a result is `unverifiable`: it is not valid, at least one failure
- * is `CHAIN_UNSUPPORTED_ALGORITHM`, no failure is anything else, and the
- * algorithms behind them (`uncomputable.algorithms`) name at least one, every
- * one of which this build supports and this host refused to compute (cause
- * `host`).
+ * Whether a result is `unverifiable`: it is not valid, at least one signature
+ * check could not be computed (`uncomputable.count`), this host refused an
+ * algorithm this build supports (an `uncomputable.algorithms` entry with cause
+ * `host`), and the same input with the same options would be valid if the
+ * checks this host refused had verified (`passesIfComputed`, a rerun inside
+ * `verifyAsIfHostComputed`, called only when the rest holds).
  *
- * The verdict is reserved for a refusal the verifier itself establishes on
- * this host: cause `host` rests on this build's own known-answer test of the
- * algorithm (`runtimeCanCompute`), which nothing in the artifact can change.
- * So on a host that computes every algorithm this build supports, no artifact
- * reads `unverifiable`. A key of a type this build cannot compute (cause
- * `build`) is named by the artifact alone, and anyone holding the artifact can
- * put one there, so a result with one among its keys is `failed`, as is a
- * result that names no algorithm.
+ * Nothing else is assumed in that rerun: a check under a key of a type this
+ * build cannot compute still fails, a signature that was checked and did not
+ * verify still fails, and hash, link and count checks run as they are. So a
+ * finding that follows only from a refused check (a key closure the refused
+ * key signed, an entry under a key the walk could not reach past it) leaves
+ * the result `unverifiable`, and any other failure makes it `failed`.
  *
- * `failureCodes` is every failure the result reports, uncapped: its entries',
- * its key-statement findings', and its count, checkpoint, receipt and read-log
- * findings'. An entry the verifier never reached carries no failure of its own
- * and adds nothing here.
+ * The verdict is reserved for a refusal the verifier establishes on this host
+ * itself: cause `host` rests on this build's own known-answer test of the
+ * algorithm (`runtimeCanCompute`), which nothing in an artifact can change.
+ * On a host that computes every algorithm this build supports there is no such
+ * cause, the rerun never runs, and no artifact reads `unverifiable`.
  */
 export function isUnverifiable(result: {
   valid: boolean;
-  failureCodes: Iterable<string>;
-  algorithms: readonly UncomputableAlgorithm[];
+  uncomputable: Pick<Uncomputable, 'count' | 'algorithms'>;
+  passesIfComputed: () => boolean;
 }): boolean {
-  if (result.valid) return false;
-  if (result.algorithms.length === 0 || result.algorithms.some((a) => a.cause !== 'host')) return false;
-  let couldNotCompute = false;
-  for (const code of result.failureCodes) {
-    if (code !== 'CHAIN_UNSUPPORTED_ALGORITHM') return false;
-    couldNotCompute = true;
-  }
-  return couldNotCompute;
+  if (result.valid || result.uncomputable.count === 0) return false;
+  if (!result.uncomputable.algorithms.some((a) => a.cause === 'host')) return false;
+  return result.passesIfComputed();
 }
 
 /**
@@ -1727,13 +1722,14 @@ export function isUnverifiable(result: {
  * `unverifiable` when {@link isUnverifiable} holds, and otherwise whatever
  * `otherwise` gives (`sealedVerdict(verdictOf(...))`, which is called only
  * then, so its reruns cost nothing on an unverifiable result). So a real
- * failure anywhere is `failed`, a result that failed only because this host
- * refused algorithms this build supports is `unverifiable`, and the `unanchored` readings of a pin that was not met or
- * that predates the move to ML-DSA apply only when nothing was left
- * uncomputed. `valid` is unchanged: an unverifiable result is not valid.
+ * failure anywhere is `failed`, a result that would be valid had this host
+ * computed the algorithms it refused is `unverifiable`, and the `unanchored`
+ * readings of a pin that was not met or that predates the move to ML-DSA
+ * apply only to a result that is not. `valid` is unchanged: an unverifiable
+ * result is not valid.
  */
 export function unverifiableVerdict(
-  result: { valid: boolean; failureCodes: Iterable<string>; algorithms: readonly UncomputableAlgorithm[] },
+  result: { valid: boolean; uncomputable: Pick<Uncomputable, 'count' | 'algorithms'>; passesIfComputed: () => boolean },
   otherwise: () => Verdict,
 ): Verdict {
   return isUnverifiable(result) ? 'unverifiable' : otherwise();
