@@ -101,14 +101,45 @@ describe('key statements under ML-DSA-65', () => {
   const walk = (keys: ReturnType<typeof row>[], statements: Parameters<typeof computeKeyTrust>[0]['statements'], anchor: string) =>
     computeKeyTrust({ keys, statements, trustAnchors: [`sha256:${anchor}`] });
 
-  it('an Ed25519 key hands over to an ML-DSA-65 key through a succession both sign', () => {
+  it('a walk pinned to the ML-DSA-65 key reaches the Ed25519 key it succeeded, through its own half of the succession', () => {
+    const c = makeKey('Ed25519');
+    const n = makeKey('ML-DSA-65');
+    const genesis = statement('genesis', c, { signers: [c], activatedAt: T0 });
+    const succ = statement('succession', n, { endorser: c, signers: [c, n], activatedAt: T1 });
+    const trust = walk([row(c, T0), row(n, T1)], [genesis, succ], n.digest);
+    expect([...trust.trusted].sort()).toEqual([c.digest, n.digest].sort());
+    expect(trust.findings).toEqual([]);
+    expect(trust.notes).toEqual([]);
+  });
+
+  it('a walk pinned to the Ed25519 key does not reach the ML-DSA-65 key: a classical signature admits no ML-DSA key', () => {
     const c = makeKey('Ed25519');
     const n = makeKey('ML-DSA-65');
     const genesis = statement('genesis', c, { signers: [c], activatedAt: T0 });
     const succ = statement('succession', n, { endorser: c, signers: [c, n], activatedAt: T1 });
     const trust = walk([row(c, T0), row(n, T1)], [genesis, succ], c.digest);
-    expect([...trust.trusted].sort()).toEqual([c.digest, n.digest].sort());
+    expect([...trust.trusted]).toEqual([c.digest]);
+    // An honest succession read from the wrong side: said, with the pin to use, and not a finding.
     expect(trust.findings).toEqual([]);
+    expect(trust.notes).toHaveLength(1);
+    expect(trust.notes[0]!.detail).toContain(`Pin sha256:${n.digest} in trustAnchors`);
+  });
+
+  it('an ML-DSA key admits an ML-DSA key, and a classical key still admits a classical one', () => {
+    const a = makeKey('ML-DSA-65');
+    const b = makeKey('ML-DSA-65');
+    const pq = walk([row(a, T0), row(b, T1)], [
+      statement('genesis', a, { signers: [a], activatedAt: T0 }),
+      statement('succession', b, { endorser: a, signers: [a, b], activatedAt: T1 }),
+    ], a.digest);
+    expect([...pq.trusted].sort()).toEqual([a.digest, b.digest].sort());
+    const c = makeKey('Ed25519');
+    const d = makeKey('Ed25519');
+    const classical = walk([row(c, T0), row(d, T1)], [
+      statement('genesis', c, { signers: [c], activatedAt: T0 }),
+      statement('succession', d, { endorser: c, signers: [c, d], activatedAt: T1 }),
+    ], c.digest);
+    expect([...classical.trusted].sort()).toEqual([c.digest, d.digest].sort());
   });
 
   it('an ML-DSA-65 statement signature under any other COSE alg is a finding', () => {

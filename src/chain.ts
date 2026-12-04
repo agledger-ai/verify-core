@@ -60,6 +60,7 @@ import {
 import { canonicalizeJson, checkFederationWire, extractFederationWire, type FederationKeyRegistry } from './federation-wire.js';
 import { createHash } from 'node:crypto';
 import { checkBatchProof, isBatchedProtectedHeader, type BatchHeadRegistry, type BatchProofInput } from './batch.js';
+import { resolveHistorySealLeaf, type HistorySealLeaf, type HistorySealPlan, type HistorySealProofInput } from './history-seal.js';
 import type { FailureCode } from './failures.js';
 import { instantMs, rfc3339Ms } from './instant.js';
 import { assertKnownOptions } from './options.js';
@@ -279,7 +280,8 @@ export type OptionalCheck =
   | 'agent_signature'
   | 'key_anchoring'
   | 'federation_wire'
-  | 'evidence_binding';
+  | 'evidence_binding'
+  | 'history_seal';
 /**
  * `applied`: the check ran. `skipped_no_input`: the input it needs is absent.
  * `not_checked`: the input was given but no entry reached the check, because
@@ -333,6 +335,13 @@ export interface ChainEntryResult {
   keySource?: KeySource;
   /** True on an entry signed through a batch head rather than by its own signature. */
   batched?: boolean;
+  /**
+   * On an entry an Ed25519, ES256 or ES384 key signed, when the walk trusts an
+   * ML-DSA key: `sealed` when it sits at or below its chain's leaf in the
+   * history seal covering that key, `unsealed` when no seal covers the key.
+   * An unsealed entry is valid and rests on its classical signature alone.
+   */
+  historySeal?: 'sealed' | 'unsealed';
 }
 
 /** The code an {@link AccountedEntry} carries. Not a {@link FailureCode}: it never fails a verdict. */
@@ -439,6 +448,8 @@ export interface ChainResult {
    * nothing signed binds a body. Always zero on a dump, which carries none.
    */
   evidenceBinding: EvidenceBindingCounts;
+  /** How entries classical keys signed stand against the artifact's history seals; all zero when no seal policy applies. */
+  historySeal: HistorySealCounts;
 }
 
 /**
@@ -529,6 +540,16 @@ export interface VerifyChainOptions {
    * a string that does not parse.
    */
   batchPendingSince?: string | null;
+  /**
+   * The artifact's history seals, judged (see `planHistorySeals`). With it,
+   * every entry a classical key signed is held to the seal covering that key.
+   */
+  historySeals?: HistorySealPlan;
+  /**
+   * This chain's inclusion proof in each seal, by seal id (lowercase); null or
+   * absent where the seal has no leaf for the chain.
+   */
+  historySealProofs?: ReadonlyMap<string, HistorySealProofInput | null>;
 }
 
 /**
@@ -598,6 +619,16 @@ interface MustSign {
   signingSince: string | null;
 }
 
+/** How the entries classical keys signed stand against the history seals. */
+export interface HistorySealCounts {
+  /** Entries at or below their chain's leaf in the seal covering their key. */
+  sealed: number;
+  /** Valid entries under a classical key that no seal covers. */
+  unsealed: number;
+  /** Each such key, once, with what would seal it. */
+  unsealedKeys: Array<{ keyId: string; detail: string }>;
+}
+
 /** What `verifyEntry` reads to judge a batched entry. */
 interface BatchContext {
   heads: BatchHeadRegistry;
@@ -614,7 +645,7 @@ export function verifyChain(
   keys: KeyRegistry,
   options: VerifyChainOptions = {},
 ): ChainResult {
-  assertKnownOptions('verifyChain', options, ['requireKeyId', 'requireSuppliedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'signingSince', 'batchHeads', 'batchPendingSince'] satisfies ReadonlyArray<keyof VerifyChainOptions>);
+  assertKnownOptions('verifyChain', options, ['requireKeyId', 'requireSuppliedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'signingSince', 'batchHeads', 'batchPendingSince', 'historySeals', 'historySealProofs'] satisfies ReadonlyArray<keyof VerifyChainOptions>);
   const scopeId = entries[0]?.scopeId ?? '(empty)';
   const sorted = entries
     .map((entry, at) => ({ entry, at, key: positionKey(entry.chainPosition) }))
@@ -632,11 +663,13 @@ export function verifyChain(
     key_anchoring: 'skipped_no_input',
     federation_wire: 'skipped_no_input',
     evidence_binding: 'skipped_no_input',
+    history_seal: 'skipped_no_input',
   };
   const keyProvenance = { supplied: 0, embedded: 0 };
   const agentSignatures = { present: 0, verified: 0 };
   const federationWire = { present: 0, verified: 0, failed: 0, afterRetirement: 0 };
   const evidenceBinding: EvidenceBindingCounts = { present: 0, verified: 0, clientHashed: 0, failed: 0 };
+  const historySeal: HistorySealCounts = { sealed: 0, unsealed: 0, unsealedKeys: [] };
   let verifiedEntries = 0;
   // Batched entries no head covers yet that passed every other check.
   let awaitingHead = 0;
@@ -658,6 +691,7 @@ export function verifyChain(
       agentSignatures,
       federationWire,
       evidenceBinding,
+      historySeal,
     };
   }
 
@@ -676,6 +710,29 @@ export function verifyChain(
     throw new TypeError(`batchPendingSince must be an RFC 3339 instant or null (got ${JSON.stringify(pendingSince)}).`);
   }
   const batchContext: BatchContext = { heads: options.batchHeads ?? new Map(), pendingSince };
+
+  // This chain's leaf in each seal, resolved once: the proof must reach the
+  // signed root, and the entry this chain holds at the sealed position must be
+  // the one the leaf names. That second half is what binds the entries below
+  // the tip, through the hash chain, to the ML-DSA-signed root.
+  const sealChainKey = sorted[0]?.batchChainKey ?? scopeId;
+  const sealLeaves = new Map<string, HistorySealLeaf>();
+  const sealLeafOf = (seal: Parameters<typeof resolveHistorySealLeaf>[0]): HistorySealLeaf => {
+    const id = seal.id.toLowerCase();
+    const known = sealLeaves.get(id);
+    if (known) return known;
+    let leaf = resolveHistorySealLeaf(seal, sealChainKey, options.historySealProofs?.get(id));
+    if (leaf.state === 'ok') {
+      const tip = sorted[leaf.chainPosition - 1];
+      if (!tip) {
+        leaf = { state: 'invalid', detail: `History seal ${seal.id} seals this chain at position ${leaf.chainPosition}, and the artifact carries ${sorted.length} entries: the sealed entry is not here to compare.` };
+      } else if (tip.payloadHash !== leaf.entryHash) {
+        leaf = { state: 'invalid', detail: `History seal ${seal.id} seals this chain at position ${leaf.chainPosition} with entry hash ${leaf.entryHash.slice(0, 16)}..., and the entry at that position hashes to ${String(tip.payloadHash).slice(0, 16)}...` };
+      }
+    }
+    sealLeaves.set(id, leaf);
+    return leaf;
+  };
 
   const unbound = { payload: false, federation: false };
   let previousHash: string | null = null;
@@ -708,6 +765,33 @@ export function verifyChain(
     }
     if (result.valid && result.accounted === undefined && entry.inlinedEvidence !== undefined) {
       result = checkInlinedEvidence(entry, entry.inlinedEvidence.value, result, optionalChecks, evidenceBinding);
+    }
+    if (result.valid && result.accounted === undefined && entry.signingKeyId !== null && options.historySeals !== undefined) {
+      const cover = options.historySeals.coverOf(entry.signingKeyId);
+      if (cover !== null) {
+        optionalChecks.history_seal = 'applied';
+        if (cover.state === 'unsealed') {
+          result = { ...result, historySeal: 'unsealed' };
+          historySeal.unsealed++;
+          if (!historySeal.unsealedKeys.some((k) => k.keyId === entry.signingKeyId)) historySeal.unsealedKeys.push({ keyId: entry.signingKeyId, detail: cover.detail });
+        } else if (cover.state === 'unsupported') {
+          result = failAfterSignature(entry, result, 'CHAIN_UNSUPPORTED_ALGORITHM', cover.detail);
+        } else if (cover.state === 'invalid') {
+          result = failAfterSignature(entry, result, 'HISTORY_SEAL_INVALID', cover.detail);
+        } else {
+          const leaf = sealLeafOf(cover.seal);
+          if (leaf.state === 'missing') {
+            result = failAfterSignature(entry, result, 'HISTORY_SEAL_MISSING_CHAIN', `Entry is signed by key ${entry.signingKeyId}, and history seal ${cover.seal.id}, which covers that key, has no leaf for this chain.`);
+          } else if (leaf.state === 'invalid') {
+            result = failAfterSignature(entry, result, 'HISTORY_SEAL_INVALID', leaf.detail);
+          } else if (expectedPosition > leaf.chainPosition) {
+            result = failAfterSignature(entry, result, 'HISTORY_SEAL_EXCEEDED', `Entry at position ${expectedPosition} is signed by key ${entry.signingKeyId}, and history seal ${cover.seal.id}, which covers that key, sealed this chain at position ${leaf.chainPosition}.`);
+          } else {
+            result = { ...result, historySeal: 'sealed' };
+            historySeal.sealed++;
+          }
+        }
+      }
     }
     entryResults.push(result);
 
@@ -777,6 +861,7 @@ export function verifyChain(
     agentSignatures,
     federationWire,
     evidenceBinding,
+    historySeal,
   };
 }
 

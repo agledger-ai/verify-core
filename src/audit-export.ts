@@ -26,6 +26,7 @@ import {
   verifyChain,
   type CheckApplicability,
   type EvidenceBindingCounts,
+  type HistorySealCounts,
   type NormalizedEntry,
   type OptionalCheck,
   type SignatureCoverage,
@@ -37,6 +38,7 @@ import { instantMs, rfc3339Ms } from './instant.js';
 import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
+import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
 import { decodeCoseSign1, decodePredicate, type AgentPublicKeyJwk } from './primitives.js';
 import { buildFederationKeyRegistry, type FederationKeyEntry } from './federation-wire.js';
@@ -55,6 +57,7 @@ import {
   statementsFromMap,
   reportKeyTrust,
   settleKeyTrust,
+  sealedVerdict,
   verdictOf,
   type DistrustedKey,
   type KeyStatementInput,
@@ -201,6 +204,21 @@ export interface RecordAuditExportInput {
      * like the entries' keys, at each head's own `createdAt`.
      */
     batchHeads?: Array<{ id: string; signingKeyId: string; coseSign1: string; createdAt: string }>;
+    /**
+     * Every history seal the Server holds, each with this record chain's
+     * inclusion proof, or `proof: null` where the seal has no leaf for it (a
+     * chain created after the seal).
+     */
+    historySeals?: Array<{
+      id: string;
+      retiredKeyId: string;
+      signingKeyId: string;
+      treeSize: number;
+      rootHash: string;
+      coseSign1: string;
+      createdAt: string;
+      proof: { leaf: { chainKey: string; chainPosition: number; entryHash: string }; leafIndex: number; auditPath: string[] } | null;
+    }>;
   };
   entries: AuditExportEntryInput[];
   /**
@@ -447,6 +465,13 @@ export interface VerifyExportResult {
    */
   evidenceBinding: EvidenceBindingCounts;
   /**
+   * How entries an Ed25519, ES256 or ES384 key signed stand against the
+   * export's history seals. `unsealed` entries are valid and rest on their
+   * classical signature alone; a result that carries any reads `unanchored`,
+   * never `trusted`, and `unsealedKeys` says what would seal each key.
+   */
+  historySeal: HistorySealCounts;
+  /**
    * The entry counts the export states, which the chain is held to.
    * `expectedEntries` is the position of the record's latest checkpoint
    * (null when the export names none) and `statedEntries` the number of
@@ -656,9 +681,25 @@ export function verifyAuditExport(
   const graceStart = cutAt - BATCH_PENDING_GRACE_SECONDS * 1000;
   const batchPendingSince = Number.isNaN(cutAt) || graceStart < YEAR_ZERO_MS ? null : new Date(graceStart).toISOString();
 
+  // History seals: what an ML-DSA key signed over everything the classical
+  // keys before it wrote. Judged against the walk; with no walk, or a walk
+  // that trusts no ML-DSA key, no entry is held to one.
+  const rawSeals: unknown = meta.historySeals;
+  const sealRows = Array.isArray(rawSeals) ? rawSeals.filter(isRecord) : [];
+  const historySeals = planHistorySeals(sealRows as unknown as HistorySealInput[], keys, trust);
+  const historySealProofs = new Map<string, HistorySealProofInput | null>();
+  for (const row of sealRows) {
+    const id: unknown = row['id'];
+    if (typeof id !== 'string') continue;
+    const proof: unknown = row['proof'];
+    historySealProofs.set(id.toLowerCase(), isRecord(proof) ? (proof as unknown as HistorySealProofInput) : null);
+  }
+
   const chain = verifyChain(normalized, keys, {
     batchHeads,
     batchPendingSince,
+    historySeals,
+    historySealProofs,
     requireKeyId: options.requireKeyId,
     requireSuppliedKeys: options.requireSuppliedKeys,
     agentKeys,
@@ -719,14 +760,15 @@ export function verifyAuditExport(
     agentSignatures: chain.agentSignatures,
     federationWire: chain.federationWire,
     evidenceBinding: chain.evidenceBinding,
+    historySeal: chain.historySeal,
     entryCount: count.entryCount,
     checkpointEvidence: checkpoint.report,
     receipts: receipts.counts,
     keyTrust,
-    verdict: verdictOf({ valid, keyTrust }, () => {
+    verdict: sealedVerdict(verdictOf({ valid, keyTrust }, () => {
       const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
       return verifyAuditExport(exportData, unpinned).valid;
-    }),
+    }), chain.historySeal),
   };
 }
 
@@ -920,6 +962,7 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
       key_anchoring: 'skipped_no_input',
       federation_wire: 'skipped_no_input',
       evidence_binding: 'skipped_no_input',
+      history_seal: 'skipped_no_input',
       entry_count: 'skipped_no_input',
       checkpoint_evidence: 'skipped_no_input',
       receipts: 'skipped_no_input',
@@ -929,6 +972,7 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
     agentSignatures: { present: 0, verified: 0 },
     federationWire: { present: 0, verified: 0, failed: 0, afterRetirement: 0 },
     evidenceBinding: { present: 0, verified: 0, clientHashed: 0, failed: 0 },
+    historySeal: { sealed: 0, unsealed: 0, unsealedKeys: [] },
     entryCount: { expectedEntries: null, statedEntries: null },
     checkpointEvidence: { position: null, state: 'absent' },
     receipts: { present: 0, verified: 0 },

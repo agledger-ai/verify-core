@@ -205,6 +205,64 @@ if (head?.state === 'ok') {
 }
 ```
 
+## History seal
+
+A Server that moves to ML-DSA keeps the records its Ed25519, ES256 or ES384
+keys signed. When it retires such a key from a process that signs with ML-DSA,
+it writes one history seal: an ML-DSA signature over an RFC 9162 Merkle root
+with one leaf per chain, each leaf that chain's tip at the retirement. The
+retirement waits out every write under the retired key first. The closure that
+retires the key names the seal (`history: { seal, root, treeSize }`), and the
+seal names the closure, both signed by one key.
+
+An export carries every seal in `exportMetadata.historySeals`, each with the
+record chain's inclusion proof. On a verification whose `trustAnchors` reach an
+ML-DSA key, `verifyAuditExport` holds every entry a classical key signed to the
+seal that covers that key:
+
+- the seal verifies under an anchored ML-DSA key inside its window, and it and
+  the closure name each other (`HISTORY_SEAL_INVALID` otherwise);
+- the chain's proof reaches the signed root, and the entry at the sealed
+  position is the one the leaf names (`HISTORY_SEAL_INVALID`);
+- the entry sits at or below the sealed position (`HISTORY_SEAL_EXCEEDED`);
+- the seal has a leaf for the chain (`HISTORY_SEAL_MISSING_CHAIN`).
+
+So the ML-DSA-signed root, through the hash chain below the sealed tip, is what
+vouches for those entries. A chain rewritten and re-signed under the classical
+key no longer matches the leaf.
+
+The seal that covers a key is its own. A key retired before any seal was
+written is held to the first seal written after its retirement, since every
+seal covers every chain's tip.
+
+```ts
+const result = verifyAuditExport(exportData, { trustAnchors: ['sha256:<the ML-DSA key>'] });
+result.historySeal; // { sealed: 12, unsealed: 0, unsealedKeys: [] }
+result.optionalChecks.history_seal; // 'applied'
+```
+
+**Unsealed keys.** A classical key that no seal covers (it is still signing
+between the succession and its retirement, or the export carries no seal for
+it) leaves its entries valid and resting on their classical signatures alone.
+Such a result reads `unanchored`, never `trusted`, and
+`historySeal.unsealedKeys` names each key and what seals it: retire the key on
+the Server and take the export again.
+
+**Which pin.** An ML-DSA key is reached only through an ML-DSA signature. A
+succession from a classical key to an ML-DSA key is signed by both; the walk
+takes the ML-DSA key's half, which leads back to the classical key, and gives
+the classical key's half no power to admit the ML-DSA key. Pin the ML-DSA key:
+from it the walk reaches every key before it. A walk pinned to a classical key
+stops there, reads the entries under later ML-DSA keys as unanchored, and says
+which key to pin in `keyTrust.notes`.
+
+A Server that signs with ES384 throughout (a FIPS host) writes no seal, and a
+verification that reaches no ML-DSA key is held to none.
+
+`planHistorySeals`, `judgeHistorySeal` and `resolveHistorySealLeaf` are
+exported for a verifier that reads seals from another artifact, with
+`historySeals` and `historySealProofs` as the matching `verifyChain` options.
+
 ## Anchoring keys
 
 A vault key the Server publishes comes from its database, and anything with

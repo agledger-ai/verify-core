@@ -282,6 +282,8 @@ export interface KeyTrust {
   /** SPKI digests of the undecided keys. */
   undecided: ReadonlySet<string>;
   findings: KeyRegistryFinding[];
+  /** Each key's counting closures signed by a trusted key, by the key's SPKI digest. */
+  closures: ReadonlyMap<string, readonly CountedClosure[]>;
   /** Non-fatal: see {@link KeyTrustNote}. */
   notes: KeyTrustNote[];
   /**
@@ -317,6 +319,18 @@ export interface KeyTrust {
  * `retiredAt` and outside its trust is accounted for, and listed rather than
  * failed; what it signed after `retiredAt` is not.
  */
+/** A closure the walk counts, signed by a key it trusts: what a history seal is bound to. */
+export interface CountedClosure {
+  /** SHA-256 (lowercase hex) of the closure's signed payload bytes. */
+  digest: string;
+  /** The key that signed it. */
+  endorserKeyId: string;
+  /** The retirement it signs for its subject. */
+  retiredAt: string;
+  /** The history seal it names, when it names one. */
+  history: { seal: string; root: string; treeSize: number } | null;
+}
+
 export interface DistrustSpan {
   cutoff: string | null;
   retiredAt: string | null;
@@ -454,6 +468,8 @@ interface KeyStatementPayload {
   endorser?: KeyRef;
   iat: number;
   forced?: boolean;
+  /** On a closure an ML-DSA key signs over a classical subject: the history seal the same retirement wrote. */
+  history?: { seal: string; root: string; treeSize: number };
 }
 
 /** A decoded statement-style COSE_Sign1: protected header `{1: alg, 3: cty, 4: kid}`. Internal. */
@@ -573,6 +589,15 @@ function decodeKeyStatementPayload(bytes: Uint8Array): KeyStatementPayload | nul
     if (typeof r['forced'] !== 'boolean') return null;
     payload.forced = r['forced'];
   }
+  if (r['history'] !== undefined) {
+    const h = asRecord(r['history']);
+    const seal = h?.['seal'];
+    const root = h?.['root'];
+    const treeSize = h?.['treeSize'];
+    if (!h || typ !== 'closure' || typeof seal !== 'string' || !(root instanceof Uint8Array) || root.length !== 32
+      || typeof treeSize !== 'number' || !Number.isSafeInteger(treeSize) || treeSize < 0 || Object.keys(h).length !== 3) return null;
+    payload.history = { seal, root: Buffer.from(root).toString('hex'), treeSize };
+  }
   return payload;
 }
 
@@ -582,6 +607,12 @@ export function sigStructure(protectedBstr: Uint8Array, payloadBstr: Uint8Array)
 }
 
 type KeyMaterial = { spki: string; alg: KeyAlgorithm | 'unsupported' | 'invalid' };
+
+/** Whether a key (base64 SPKI DER) is an ML-DSA key. */
+export function isPostQuantumKey(spkiBase64: string): boolean {
+  const resolved = resolveKeyAlgorithm(spkiBase64);
+  return typeof resolved === 'object' && resolved.name.startsWith('ML-DSA');
+}
 
 /** The statement algorithm the key material commits to, when it is one statements are signed under. */
 function statementAlgorithmOf(spki: string): KeyAlgorithm | null {
@@ -944,12 +975,24 @@ export function computeKeyTrust(input: ComputeKeyTrustInput): KeyTrust {
     if (s.check.verdict === 'valid' && (activatedAt.get(s.subject) ?? signed) <= signed) activatedAt.set(s.subject, signed);
   }
 
+  // An ML-DSA key is reached only through an ML-DSA signature. A succession's
+  // forward edge is carried by the endorser's half and its edge back by the
+  // subject's half, so a classical endorser never admits an ML-DSA subject,
+  // while an ML-DSA subject still reaches its classical predecessor through
+  // its own half. What a classical key signs is forgeable by whoever breaks
+  // the classical algorithm; this keeps that from ever conferring trust on a
+  // key whose own signatures are not.
+  const postQuantum = (digest: string): boolean => {
+    const known = keyByDigest.get(digest);
+    return known !== undefined && isPostQuantumKey(known.spki);
+  };
+  const carries = (from: string, to: string): boolean => !postQuantum(to) || postQuantum(from);
   const edgesOf = (s: Statement): Edge[] => {
     const e = s.endorser;
     if (e === null || s.payload.typ !== 'succession') return [];
     return [
-      { from: e, to: s.subject, via: s, counts: true },
-      { from: s.subject, to: e, via: s, counts: admissions.get(s.subject) === s && !admittedTwice.has(s.subject) },
+      ...(carries(e, s.subject) ? [{ from: e, to: s.subject, via: s, counts: true }] : []),
+      ...(carries(s.subject, e) ? [{ from: s.subject, to: e, via: s, counts: admissions.get(s.subject) === s && !admittedTwice.has(s.subject) }] : []),
     ];
   };
   const edges = valid.flatMap(edgesOf);
@@ -1254,7 +1297,15 @@ export function computeKeyTrust(input: ComputeKeyTrustInput): KeyTrust {
       }
       continue;
     }
-    if (!trusted.has(s.subject) && (e === null || !trusted.has(e))) {
+    if (e !== null && trusted.has(e) && !trusted.has(s.subject) && !carries(e, s.subject)) {
+      // Not a finding: the Server wrote an honest succession. The walk was
+      // started from the wrong side of it.
+      notes.push({
+        keyId: s.payload.subject.kid,
+        statementId: s.check.id,
+        detail: `${s.payload.subject.kid} is an ${s.payload.subject.alg} key, and its succession from ${by} is signed on ${by}'s side under a classical algorithm, which admits no ML-DSA key. Pin sha256:${s.subject} in trustAnchors: from it the walk reaches ${by} and the keys before it through ${s.payload.subject.kid}'s own signature.`,
+      });
+    } else if (!trusted.has(s.subject) && (e === null || !trusted.has(e))) {
       finding('KEY_STATEMENT_INVALID', s, `a ${s.payload.typ} that touches no anchored key`);
     } else if (s.at > (closedAt.get(s.subject) ?? Infinity)) {
       finding('KEY_STATEMENT_INVALID', s, `a ${s.payload.typ} of a key stored after its closure; it admits nothing`);
@@ -1373,9 +1424,18 @@ export function computeKeyTrust(input: ComputeKeyTrustInput): KeyTrust {
     });
   }
 
+  const closures = new Map<string, CountedClosure[]>();
+  for (const [subject, list] of closuresOf) {
+    const kept = list.flatMap((c): CountedClosure[] => (c.endorser !== null && trusted.has(c.endorser) && c.check.digest !== null
+      ? [{ digest: c.check.digest, endorserKeyId: c.endorser.slice(0, 16), retiredAt: c.payload.subject.retiredAt ?? '', history: c.payload.history ?? null }]
+      : []));
+    if (kept.length > 0) closures.set(subject, kept);
+  }
+
   return {
     order,
     anchors: anchorDigests.map((d) => `sha256:${d}`),
+    closures,
     byDigest,
     trusted,
     undecided,
@@ -1642,6 +1702,16 @@ export function verdictOf(
     return pinNotMet ? 'unanchored' : 'failed';
   }
   return result.keyTrust.status === 'walked' ? 'trusted' : 'unanchored';
+}
+
+/**
+ * A verdict, given how the entries classical keys signed stand against the
+ * history seals: `trusted` becomes `unanchored` when any such entry is
+ * unsealed, since it then rests on a classical signature no ML-DSA key vouches
+ * for. Every other verdict is unchanged.
+ */
+export function sealedVerdict(verdict: Verdict, historySeal: { unsealed: number }): Verdict {
+  return verdict === 'trusted' && historySeal.unsealed > 0 ? 'unanchored' : verdict;
 }
 
 /** What a verification result says about key anchoring. */

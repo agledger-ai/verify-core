@@ -33,6 +33,7 @@ export type {
   ChainEntryResult,
   ChainResult,
   EvidenceBindingCounts,
+  HistorySealCounts,
   SignatureCoverage,
   VerifyChainOptions,
 } from './chain.js';
@@ -63,6 +64,8 @@ export {
   reportKeyTrust,
   settleKeyTrust,
   spkiSha256,
+  sealedVerdict,
+  isPostQuantumKey,
   verdictOf,
   trustKeyFromDumpRow,
 } from './key-statements.js';
@@ -98,6 +101,8 @@ export {
 export type { BatchHeadRegistry, BatchHeadVerdict, BatchProofInput } from './batch.js';
 export { buildBatchHeadRegistry, judgeBatchHead } from './batch-head.js';
 export type { BatchHeadInput } from './batch-head.js';
+export { HISTORY_SEAL_CTY, PLATFORM_OPS_CHAIN_KEY, judgeHistorySeal, planHistorySeals, resolveHistorySealLeaf } from './history-seal.js';
+export type { HistorySealCover, HistorySealInput, HistorySealLeaf, HistorySealPlan, HistorySealProofInput, HistorySealVerdict } from './history-seal.js';
 export {
   FEDERATION_KEY_STATEMENT_DOMAIN,
   FEDERATION_WIRE_SCHEME,

@@ -13,6 +13,8 @@
  *   BATCH_*      entries signed through a batch head (the batched cadence);
  *                Server mirrors of `batch_unattested`, `batch_leaf_mismatch`
  *                and `batch_head_invalid`
+ *   HISTORY_*    what classical keys signed, held to the history seal an
+ *                ML-DSA key signed at their retirement
  *   <bare>       input/format-level failures that precede any chain walk
  *
  * Every code carries an actionable next step (`suggestion`) so a result is a
@@ -142,6 +144,10 @@ export type FailureCode =
   | 'BATCH_UNATTESTED'
   | 'BATCH_LEAF_MISMATCH'
   | 'BATCH_HEAD_INVALID'
+  // --- the history seal over what classical keys signed ---
+  | 'HISTORY_SEAL_INVALID'
+  | 'HISTORY_SEAL_EXCEEDED'
+  | 'HISTORY_SEAL_MISSING_CHAIN'
   // --- the issuer the Server signs under ---
   | 'CHAIN_ISSUER_CHANGE_UNEXPLAINED'
   // --- org_admin_reads Merkle log + STH ---
@@ -252,6 +258,12 @@ const SUGGESTIONS: Record<FailureCode, string> = {
     'A batched entry\'s inclusion proof does not reach the root its batch head signs from the entry\'s own leaf (chain key, chain position and payloadHash), or the batch leaf filed for it names another entry hash. The head does not cover these bytes: the entry or its proof was altered after the head was signed. Treat the entry as unsigned and re-obtain the artifact from the operator (Server scan: batch_leaf_mismatch).',
   BATCH_HEAD_INVALID:
     'The batch head a batched entry names is absent from the artifact, does not decode, signs another id, tree size, root or leaf format than it is filed under, or does not verify under an anchored key inside that key\'s window at the head\'s write time; the detail says which. Every entry the head covers is unattested. Re-obtain the artifact, verify with keys taken out of band, and compare with the Server\'s own scan (batch_head_invalid).',
+  HISTORY_SEAL_INVALID:
+    'The history seal that covers an entry signed by an Ed25519, ES256 or ES384 key does not hold: it does not decode, is not signed by an anchored ML-DSA key inside that key\'s window, is not bound both ways to the closure that retired its key, its inclusion proof does not reach the signed root, or the chain\'s entry at the sealed position is not the one the seal names. The seal is what an ML-DSA key signs over everything written under earlier keys, so nothing else vouches for the entry against a forged classical signature.',
+  HISTORY_SEAL_EXCEEDED:
+    'An entry signed by an Ed25519, ES256 or ES384 key sits above the position its chain had when the history seal covering that key was written. The retirement that writes a seal waits out every write under the retired key, so an entry under it past the sealed position was written with the key after its retirement.',
+  HISTORY_SEAL_MISSING_CHAIN:
+    'An entry is signed by an Ed25519, ES256 or ES384 key, and the history seal covering that key has no leaf for the entry\'s chain: the chain did not exist when the seal was written, so nothing that key signed can be on it.',
   CHAIN_ISSUER_CHANGE_UNEXPLAINED:
     'An entry is signed under an issuer (CWT iss) that no ISSUER_CHANGE_ANNOUNCED and ISSUER_CHANGED pair on the platform-ops chain accounts for. The Server refuses to boot under a new issuer without that procedure, so the entry was signed by a process configured outside it, or by a party writing the database directly. Treat entries under the unexplained issuer as unproven and escalate to the operator.',
   TENANT_READ_LEAF_HASH_MISMATCH:
