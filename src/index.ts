@@ -66,6 +66,7 @@ export {
   settleKeyTrust,
   spkiSha256,
   sealedVerdict,
+  pinReachesNoKey,
   isPostQuantumKey,
   pinPredatesDetail,
   pinPredatesSuccessors,

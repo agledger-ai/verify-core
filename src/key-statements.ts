@@ -1798,12 +1798,16 @@ export function verdictOf(
   passesPinnedOn?: (trustAnchors: string[]) => boolean,
 ): Verdict {
   if (!result.valid) {
-    const pinNotMet = result.keyTrust.status === 'no_anchored_signature' && result.keyTrust.anchoredKeyIds.length === 0
-      && passesUnpinned !== undefined && passesUnpinned();
+    const pinNotMet = pinReachesNoKey(result.keyTrust) && passesUnpinned !== undefined && passesUnpinned();
     if (pinNotMet) return 'unanchored';
     return pinPredatesSuccessors(result.keyTrust, passesPinnedOn) ? 'unanchored' : 'failed';
   }
   return result.keyTrust.status === 'walked' ? 'trusted' : 'unanchored';
+}
+
+/** Whether a pinned walk anchored no key at all: the pin names nothing this input holds or links to. */
+export function pinReachesNoKey(keyTrust: Pick<KeyTrustReport, 'status' | 'anchoredKeyIds'>): boolean {
+  return keyTrust.status === 'no_anchored_signature' && keyTrust.anchoredKeyIds.length === 0;
 }
 
 /**

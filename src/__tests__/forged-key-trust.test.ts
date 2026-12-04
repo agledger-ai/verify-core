@@ -130,11 +130,11 @@ describe('with no anchor this host computes, the full rerun applies and the text
     }
   });
 
-  it('an anchor that names no key here counts as no computable anchor, and the pin is not met', () => {
+  it('an anchor that names no key here counts as no computable anchor, and reads as no pin does', () => {
     const g = ed25519HistoryEs384Successor({ retiredAt: '2026-12-04T00:00:00.000000Z' });
     const r = verifyAuditExport(g.exp, { trustAnchors: [`sha256:${'ab'.repeat(32)}`] });
-    expect(r.verdict).not.toBe('unverifiable');
-    expect(r.verdict).toBe('failed');
+    expect(r.verdict).toBe('unverifiable');
+    expect(r.uncomputable).toMatchObject({ assumed: 'data-and-key-statements', pinUnmet: true });
   });
 });
 
@@ -200,3 +200,45 @@ describe('checks that need no computation read the same on every host', () => {
 // The same rows under this file's verify() refusal.
 const { fipsRouteProperty } = await import('./fips-route-property.js');
 fipsRouteProperty(verifyAuditExport);
+
+describe('a pin that names no key in the input', () => {
+  const OTHER = `sha256:${'1b'.repeat(32)}`;
+
+  it('reads a genuine pre-move history as unverifiable, as it reads with no pin, and says the pin anchored nothing', () => {
+    const g = ed25519HistoryEs384Successor({ retiredAt: '2026-12-04T00:00:00.000000Z' });
+    const unpinned = verifyAuditExport(structuredClone(g.exp));
+    expect(unpinned.verdict).toBe('unverifiable');
+    const r = verifyAuditExport(structuredClone(g.exp), { trustAnchors: [OTHER] });
+    expect(r.verdict).toBe('unverifiable');
+    expect(r.uncomputable).toMatchObject({ assumed: 'data-and-key-statements', anchorAlgorithms: [], pinUnmet: true });
+    const text = unverifiableDetail(r.uncomputable);
+    expect(text).toContain('The trust anchor given names no key in this input, so it anchored nothing, and no key was established on this host.');
+    expect(text).not.toContain('Nothing was found wrong');
+    expect(unpinned.uncomputable).not.toHaveProperty('pinUnmet');
+  });
+
+  it('still reads an altered history as failed', () => {
+    const g = ed25519HistoryEs384Successor({ retiredAt: '2026-12-04T00:00:00.000000Z' });
+    const exp = structuredClone(g.exp);
+    exp.entries.at(-1)!.payload = { altered: true };
+    const r = verifyAuditExport(exp, { trustAnchors: [OTHER] });
+    expect(r.verdict).toBe('failed');
+    expect(r.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+  });
+
+  it('leaves a record this host passes without the pin as unanchored', () => {
+    const g = ed25519HistoryEs384Successor({ retiredAt: '2026-09-03T00:00:00.000000Z', entriesUnder: 'ES384' });
+    expect(verifyAuditExport(structuredClone(g.exp)).verdict).toBe('unanchored');
+    const r = verifyAuditExport(structuredClone(g.exp), { trustAnchors: [OTHER] });
+    expect(r.verdict).toBe('unanchored');
+    expect(r.uncomputable).not.toHaveProperty('pinUnmet');
+  });
+
+  it('beside the pin this host computes, reads as that pin alone', () => {
+    const g = ed25519HistoryEs384Successor({ retiredAt: '2026-12-04T00:00:00.000000Z' });
+    const alone = verifyAuditExport(structuredClone(g.exp), { trustAnchors: [g.pin] });
+    const both = verifyAuditExport(structuredClone(g.exp), { trustAnchors: [OTHER, g.pin] });
+    expect(both.verdict).toBe(alone.verdict);
+    expect(both.uncomputable.assumed).toBe('data');
+  });
+});

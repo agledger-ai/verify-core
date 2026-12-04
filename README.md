@@ -741,7 +741,12 @@ What that run assumes depends on the pin:
   only what is true: nothing was verified, and the two ways out are to pin
   the Server's current key of an algorithm this host computes (confirm it
   with the Server's operator) or to verify on a host that computes the
-  algorithm.
+  algorithm. A pin that names no key in the input is such a case too: it
+  anchors nothing on any host, so where the input does not pass without it
+  on this host but would with the refused checks verified, the verdict is
+  `unverifiable` with `uncomputable.pinUnmet: true`, as the same input reads
+  with no pin. (An input this host passes without the pin reads `unanchored`,
+  as everywhere.)
 
 A finding that follows from a refused check is listed too: pinned on an
 Ed25519 key on a FIPS-locked host, the key statements that key signed cannot

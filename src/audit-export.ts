@@ -60,6 +60,7 @@ import {
   settleKeyTrust,
   sealedVerdict,
   unverifiableVerdict,
+  pinReachesNoKey,
   verdictOf,
   type DistrustedKey,
   type KeyStatementInput,
@@ -808,12 +809,26 @@ export function verifyAuditExport(
   // The rerun's own result, when it ran: on a failed result its first break
   // is one the host's refusals do not explain, by construction.
   let rerun: VerifyExportResult | null = null;
+  let pinUnmet = false;
   const verdict: Verdict = isVerifyingAsIfHostComputed()
     ? (valid ? 'unanchored' : 'failed')
     : unverifiableVerdict(
       { valid, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => {
         rerun = verifyAsIfHostComputed(() => verifyAuditExport(exportData, given), { statements: !computableAnchor() });
-        return rerun.valid;
+        if (rerun.valid) return true;
+        // A pin that names no key here anchors nothing on any host. Where
+        // every check computes, that reads `unanchored` when the input
+        // passes without the pin (see verdictOf); where this host refused
+        // checks, it reads `unverifiable` when the input would pass without
+        // the pin had those checks verified. Nothing was refuted either way.
+        // An input that passes on this host without the pin is `unanchored`
+        // by verdictOf below, as on any host; this reading is for the one
+        // that does not.
+        const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = given;
+        pinUnmet = !computableAnchor() && pinReachesNoKey(rerun.keyTrust)
+          && !verifyAuditExport(exportData, unpinned).valid
+          && verifyAsIfHostComputed(() => verifyAuditExport(exportData, unpinned).valid);
+        return pinUnmet;
       } },
       () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
         const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
@@ -828,7 +843,7 @@ export function verifyAuditExport(
     ...(verdict === 'unverifiable'
       ? computableAnchor()
         ? { assumed: 'data' as const }
-        : { assumed: 'data-and-key-statements' as const, anchorAlgorithms: anchorAlgorithms(options.trustAnchors ?? [], anchorKeys()) }
+        : { assumed: 'data-and-key-statements' as const, anchorAlgorithms: anchorAlgorithms(options.trustAnchors ?? [], anchorKeys()), ...(pinUnmet ? { pinUnmet: true as const } : {}) }
       : {}),
   };
   // On a failed result the break named is the first one that is not a check

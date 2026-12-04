@@ -658,6 +658,13 @@ export interface Uncomputable {
    * names a key here.
    */
   anchorAlgorithms?: string[];
+  /**
+   * With `assumed: 'data-and-key-statements'`, true when trust anchors were
+   * given and none names a key here, and the input would be valid without
+   * them had the refused checks verified. A host that computes every
+   * algorithm here reads the same input as `unanchored`. Absent otherwise.
+   */
+  pinUnmet?: true;
 }
 
 /**
@@ -824,7 +831,7 @@ export function uncomputableAlgorithms(publicKeys: Iterable<string>): Uncomputab
  * which a `failed` result does not support.
  */
 export function unverifiableDetail(
-  uncomputable: Pick<Uncomputable, 'count' | 'algorithms'> & Partial<Pick<Uncomputable, 'consequences' | 'assumed' | 'anchorAlgorithms'>>,
+  uncomputable: Pick<Uncomputable, 'count' | 'algorithms'> & Partial<Pick<Uncomputable, 'consequences' | 'assumed' | 'anchorAlgorithms' | 'pinUnmet'>>,
 ): string {
   const { count, algorithms } = uncomputable;
   const name = (a: UncomputableAlgorithm): string => a.algorithm ?? 'an algorithm this build does not recognize';
@@ -847,7 +854,9 @@ export function unverifiableDetail(
     const anchors = uncomputable.anchorAlgorithms ?? [];
     parts.push(anchors.length > 0
       ? `The trust anchor given is ${listOf(anchors.map((a) => `an ${a} key`))}, which this host cannot use: the key statements that would link the keys here to it could not be checked, so no key was established on this host.`
-      : 'No trust anchor this host can use was given, so no key was established on this host.');
+      : uncomputable.pinUnmet === true
+        ? 'The trust anchor given names no key in this input, so it anchored nothing, and no key was established on this host.'
+        : 'No trust anchor this host can use was given, so no key was established on this host.');
     if (consequences.length > 0) {
       parts.push(`The other findings listed (${listOf(consequences)}) rest on key statements this host could not check.`);
     }
