@@ -438,14 +438,18 @@ the cert's public key. The envelope signature covers it as the Server wrote it. 
 check that the agent itself signed, without taking the Server's word for it,
 re-verify the agent signature against the cert's public key.
 
-The export does not carry cert public keys. Supply them as the Ed25519 JWK the
-agent sent to `POST /v1/auth/oidc/cert` (the same key is the `cnf.jwk` claim
-inside the `certJws` it got back):
+The export does not carry cert public keys. Supply them as the JWK the agent
+sent to `POST /v1/auth/oidc/cert` (the same key is the `cnf.jwk` claim inside
+the `certJws` it got back). A cert key is ML-DSA-87 or ML-DSA-65
+(`{ kty: 'AKP', alg, pub }`, RFC 9964) or P-384 (`{ kty: 'EC', crv: 'P-384', x, y }`).
+A cert a Server before 4.0.0 issued holds an Ed25519 key
+(`{ kty: 'OKP', crv: 'Ed25519', x }`), which still verifies:
 
 ```ts
 import { verifyAuditExport } from '@agledger/verify-core';
 
-const agentKey = { kty: 'OKP', crv: 'Ed25519', x: 'BKOgK3KibE8BZH8SXTX9dmAXcwgocTMHIv-R_eRB2lo' } as const;
+// The agent's own publicKeyJwk, as it sent it at cert exchange.
+const agentKey = { kty: 'EC', crv: 'P-384', x: 'qc7r...', y: 'Xk2f...' } as const;
 const result = verifyAuditExport(exportDocument, { agentKeys: [agentKey] });
 
 console.log(result.optionalChecks.agent_signature); // 'applied'
@@ -457,7 +461,9 @@ a key for some other cert is never checked against it and where the key came
 from needs no trust. `present` counts entries carrying an agent signature and
 `verified` those re-checked and found good; `present > verified` on a valid
 result means some were not checked, never that they failed. One that does not
-verify fails `CHAIN_AGENT_SIGNATURE_INVALID`. The check runs only where
+verify fails `CHAIN_AGENT_SIGNATURE_INVALID`. The algorithm is the cert key's
+own: a sealed `alg` that names another one fails the same way, and never
+chooses how the signature is checked. The check runs only where
 `on_behalf_of.validated` is `true`: on a caller-asserted identity the two fields
 may be passthrough from an older Server, and the export cannot tell which.
 

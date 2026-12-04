@@ -810,13 +810,32 @@ export function extractTraceparentClaim(payloadBstr: Uint8Array): string | null 
  */
 export const AGENT_SIGNATURE_CONTEXT = 'agledger.agent.sig.v1\n';
 
-/** An Ed25519 public key in JWK form, as sent in `publicKeyJwk` at cert exchange. */
-export interface AgentPublicKeyJwk {
-  kty: 'OKP';
-  crv: 'Ed25519';
-  /** base64url of the raw 32-byte public key. */
-  x: string;
-}
+/**
+ * An agent cert's public key in JWK form, as sent in `publicKeyJwk` at cert
+ * exchange and signed into the cert's `EPHEMERAL_CERT_ISSUED` entry: an AKP
+ * key (RFC 9964) for ML-DSA-87 or ML-DSA-65, a P-384 EC key, or the Ed25519
+ * OKP key of a cert a Server before 4.0.0 issued.
+ */
+export type AgentPublicKeyJwk =
+  | {
+      kty: 'AKP';
+      alg: 'ML-DSA-87' | 'ML-DSA-65';
+      /** base64url of the raw public key. */
+      pub: string;
+    }
+  | {
+      kty: 'EC';
+      crv: 'P-384';
+      /** base64url of the 48-byte coordinates. */
+      x: string;
+      y: string;
+    }
+  | {
+      kty: 'OKP';
+      crv: 'Ed25519';
+      /** base64url of the raw 32-byte public key. */
+      x: string;
+    };
 
 /**
  * The agent-signature evidence the Server sealed into a chain entry, read from
@@ -884,8 +903,63 @@ export function ed25519JwkThumbprint(jwk: unknown): string | null {
 /** SPKI DER (base64) for an Ed25519 JWK, or null when it is not one. */
 export function ed25519JwkToSpki(jwk: unknown): string | null {
   if (ed25519JwkThumbprint(jwk) === null) return null;
-  const raw = Buffer.from((jwk as AgentPublicKeyJwk).x, 'base64url');
+  const raw = Buffer.from((jwk as { x: string }).x, 'base64url');
   return Buffer.concat([ED25519_SPKI_PREFIX, raw]).toString('base64');
+}
+
+/** SPKI DER prefix of an uncompressed P-384 point: SEQUENCE { SEQUENCE { id-ecPublicKey, secp384r1 }, BIT STRING { 04 || x || y } }. */
+const P384_SPKI_PREFIX = Buffer.from('3076301006072a8648ce3d020106052b8104002203620004', 'hex');
+const P384_COORDINATE_BYTES = 48;
+
+/** The bytes of a base64url member in its one spelling at `length` bytes, else null. */
+function base64urlMember(value: unknown, length: number): Buffer | null {
+  if (typeof value !== 'string') return null;
+  const bytes = Buffer.from(value, 'base64url');
+  return bytes.length === length && bytes.toString('base64url') === value ? bytes : null;
+}
+
+/** An agent JWK read into the members its thumbprint hashes and its SPKI DER, or null. */
+function readAgentJwk(jwk: unknown): { members: Record<string, string>; spki: Buffer } | null {
+  if (jwk === null || typeof jwk !== 'object' || Array.isArray(jwk)) return null;
+  const { kty, crv, alg, x, y, pub } = jwk as Record<string, unknown>;
+  if (kty === 'OKP') {
+    const spki = ed25519JwkToSpki(jwk);
+    return spki === null ? null : { members: { crv: 'Ed25519', kty, x: x as string }, spki: Buffer.from(spki, 'base64') };
+  }
+  if (kty === 'AKP') {
+    if (alg !== 'ML-DSA-87' && alg !== 'ML-DSA-65') return null;
+    const set = ML_DSA_SPKI.find((entry) => entry.table === alg.toLowerCase());
+    if (set === undefined) return null;
+    const raw = base64urlMember(pub, set.length - set.prefix.length);
+    return raw === null ? null : { members: { alg, kty, pub: pub as string }, spki: Buffer.concat([set.prefix, raw]) };
+  }
+  if (kty === 'EC') {
+    if (crv !== 'P-384') return null;
+    const xBytes = base64urlMember(x, P384_COORDINATE_BYTES);
+    const yBytes = base64urlMember(y, P384_COORDINATE_BYTES);
+    if (xBytes === null || yBytes === null) return null;
+    return { members: { crv, kty, x: x as string, y: y as string }, spki: Buffer.concat([P384_SPKI_PREFIX, xBytes, yBytes]) };
+  }
+  return null;
+}
+
+/**
+ * JWK thumbprint of an agent cert key in the Server's `sha256:<hex>` form, or
+ * null when the value is not one (see {@link AgentPublicKeyJwk}). The members
+ * hashed are the required ones in lexicographic order: `alg`, `kty`, `pub`
+ * for an AKP key (RFC 9964), `crv`, `kty`, `x`, `y` for P-384 and `crv`,
+ * `kty`, `x` for Ed25519 (RFC 7638). Other members (`use`, `kid`) are not
+ * hashed.
+ */
+export function agentJwkThumbprint(jwk: unknown): string | null {
+  const read = readAgentJwk(jwk);
+  // Built in the order above; JSON.stringify keeps insertion order.
+  return read === null ? null : `sha256:${sha256HexString(JSON.stringify(read.members))}`;
+}
+
+/** SPKI DER (base64) for an agent cert key, or null when the value is not one. */
+export function agentJwkToSpki(jwk: unknown): string | null {
+  return readAgentJwk(jwk)?.spki.toString('base64') ?? null;
 }
 
 export type AgentSignatureOutcome = 'ok' | 'invalid' | 'malformed' | 'unsupported';
@@ -893,17 +967,39 @@ export type AgentSignatureOutcome = 'ok' | 'invalid' | 'malformed' | 'unsupporte
 const CONTENT_HASH_PATTERN = /^sha256:([0-9a-f]{64})$/;
 const STANDARD_BASE64_64_BYTES = /^[A-Za-z0-9+/]{86}(==)?$/;
 
+/** The `agent_signature.alg` label the Server seals for a cert key of each algorithm. */
+const AGENT_SIGNATURE_ALG: Readonly<Record<string, string>> = {
+  'ML-DSA-87': 'ML-DSA-87',
+  'ML-DSA-65': 'ML-DSA-65',
+  ES384: 'ES384',
+  Ed25519: 'EdDSA',
+};
+
 /**
- * Verify a sealed agent signature against the cert's Ed25519 key.
+ * The algorithm an agent cert key signs with, or null when the key is not an
+ * agent key. Read from the key's structure first, so an ML-DSA or Ed25519 key
+ * reads as itself on a host that cannot load it.
+ */
+export function agentKeyAlgorithm(spkiBase64: string): KeyAlgorithm | null {
+  const alg = declaredKeyAlgorithm(Buffer.from(spkiBase64, 'base64')) ?? resolveKeyAlgorithm(spkiBase64);
+  return typeof alg === 'object' && alg.name in AGENT_SIGNATURE_ALG ? alg : null;
+}
+
+/**
+ * Verify a sealed agent signature against the cert's key. The algorithm is
+ * the key's own: ML-DSA-87 or ML-DSA-65 (pure, empty context), ES384 (the
+ * 96-byte `r||s`, either S half), or Ed25519 on an entry sealed before
+ * Server 4.0.0.
  *
  * - `ok`: the signature verifies over `AGENT_SIGNATURE_CONTEXT + <hex>`.
- * - `invalid`: well formed, does not verify under this key.
- * - `malformed`: a shape the Server never writes (alg other than EdDSA, a
- *   content hash not `sha256:<hex64>`, a signature that is not 64 bytes of
- *   standard base64). Nothing can verify it, which the Server also treats as
- *   a break.
- * - `unsupported`: this host cannot compute Ed25519 (an active OpenSSL FIPS
- *   provider). NOT verified and NOT tamper evidence.
+ * - `invalid`: well formed, and does not verify under this key, or the sealed
+ *   `alg` names another algorithm than the key's.
+ * - `malformed`: a shape the Server never writes (an `alg` it does not seal,
+ *   a content hash not `sha256:<hex64>`, a signature that is not standard
+ *   base64 at the algorithm's length). Nothing can verify it, which the Server
+ *   also treats as a break.
+ * - `unsupported`: this host cannot compute the key's algorithm. NOT verified
+ *   and NOT tamper evidence.
  *
  * What it proves: the holder of the cert's private key signed that content
  * hash. It does not re-hash a request body; the export carries the hash, not
@@ -913,19 +1009,25 @@ export function verifyAgentSignature(
   spkiBase64: string,
   claim: Pick<AgentSignatureClaim, 'alg' | 'signature' | 'contentHash'>,
 ): AgentSignatureOutcome {
-  if (claim.alg !== 'EdDSA') return 'malformed';
+  if (typeof claim.alg !== 'string' || !Object.values(AGENT_SIGNATURE_ALG).includes(claim.alg)) return 'malformed';
   if (typeof claim.contentHash !== 'string') return 'malformed';
   const hashMatch = CONTENT_HASH_PATTERN.exec(claim.contentHash);
   if (!hashMatch) return 'malformed';
-  if (typeof claim.signature !== 'string' || !STANDARD_BASE64_64_BYTES.test(claim.signature)) {
-    return 'malformed';
-  }
+  const keyAlg = agentKeyAlgorithm(spkiBase64);
+  if (keyAlg === null) return 'malformed';
+  // The label is checked against the key, never used to choose the algorithm.
+  if (AGENT_SIGNATURE_ALG[keyAlg.name] !== claim.alg) return 'invalid';
+  if (typeof claim.signature !== 'string') return 'malformed';
   const sigBytes = Buffer.from(claim.signature, 'base64');
-  if (sigBytes.length !== 64) return 'malformed';
-  const ed25519 = algorithmByName('Ed25519');
-  if (ed25519 === null || !runtimeCanCompute(ed25519)) return 'unsupported';
+  if (sigBytes.length !== keyAlg.signatureLength) return 'malformed';
+  // Ed25519 signatures were sealed with or without padding; the rest are padded.
+  const spelled = keyAlg.name === 'Ed25519'
+    ? STANDARD_BASE64_64_BYTES.test(claim.signature)
+    : sigBytes.toString('base64') === claim.signature;
+  if (!spelled) return 'malformed';
+  if (!runtimeCanCompute(keyAlg)) return 'unsupported';
   const input = Buffer.from(`${AGENT_SIGNATURE_CONTEXT}${hashMatch[1]}`, 'utf8');
-  return verifyEd25519Bytes(spkiBase64, input, sigBytes) ? 'ok' : 'invalid';
+  return verifySignatureBytes(spkiBase64, input, sigBytes) ? 'ok' : 'invalid';
 }
 
 // --- in-toto v1 predicate extraction + binding-integrity projection ---

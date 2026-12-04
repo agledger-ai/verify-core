@@ -289,7 +289,7 @@ export interface VerifyExportOptions {
    */
   distrustedKeys?: ReadonlyArray<string | DistrustedKey>;
   /**
-   * Ed25519 public keys of agent ephemeral certs, as JWKs: the `publicKeyJwk`
+   * Public keys of agent ephemeral certs, as JWKs: the `publicKeyJwk`
    * the agent sent to `POST /v1/auth/oidc/cert`, which is also the `cnf.jwk`
    * claim inside the returned `certJws`. The export does not carry them.
    *
@@ -299,7 +299,7 @@ export interface VerifyExportOptions {
    * the cert holder signed that request-body hash without trusting the
    * Server's word for it. A key is matched only through the thumbprint the
    * entry signed, so where a key came from does not need to be trusted.
-   * Anything that is not an Ed25519 JWK throws `TypeError`.
+   * Anything that is not an agent cert key JWK throws `TypeError`.
    */
   agentKeys?: ReadonlyArray<AgentPublicKeyJwk>;
   /**

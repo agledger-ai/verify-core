@@ -7,7 +7,7 @@ import { verifyAuditExport } from '../audit-export.js';
 import type { RecordAuditExportInput } from '../audit-export.js';
 import { buildAgentKeyRegistry, buildKeyRegistry, verifyChain } from '../chain.js';
 import type { NormalizedEntry } from '../chain.js';
-import { AGENT_SIGNATURE_CONTEXT, ed25519JwkThumbprint, sha256Hex } from '../primitives.js';
+import { AGENT_SIGNATURE_CONTEXT, agentJwkThumbprint, agentJwkToSpki, ed25519JwkThumbprint, sha256Hex, verifyAgentSignature } from '../primitives.js';
 import type { AgentPublicKeyJwk } from '../primitives.js';
 
 /**
@@ -149,11 +149,14 @@ describe('agent signature re-check on live exports', () => {
     expect(result.optionalChecks.agent_signature).toBe('skipped_no_input');
   });
 
-  it('refuses anything that is not an Ed25519 public-key JWK at the boundary', () => {
+  it('refuses anything that is not an agent cert key JWK at the boundary', () => {
     const doc = loadExport('export-cert-lifecycle.json');
     const bad = [
       { kty: 'RSA', n: 'x', e: 'AQAB' },
-      { kty: 'OKP', crv: 'X25519', x: agentCert.publicKeyJwk.x },
+      { kty: 'OKP', crv: 'X25519', x: (agentCert.publicKeyJwk as { x: string }).x },
+      { kty: 'EC', crv: 'P-256', x: 'AA', y: 'AA' },
+      { kty: 'AKP', alg: 'ML-DSA-44', pub: 'AA' },
+      { kty: 'AKP', alg: 'ML-DSA-87', pub: 'AA' },
       { kty: 'OKP', crv: 'Ed25519', x: 'dG9vLXNob3J0' },
       null,
     ];
@@ -297,5 +300,102 @@ describe('agent signature re-check on synthetic entries', () => {
     const result = verifyChain([entry], vaultKeys);
     expect(result.valid).toBe(true);
     expect(result.optionalChecks.agent_signature).toBe('skipped_no_input');
+  });
+});
+
+// --- Cert keys from Server 4.0.0: ML-DSA-87, ML-DSA-65 and ES384 ---
+
+type NewAlg = 'ML-DSA-87' | 'ML-DSA-65' | 'ES384';
+
+function newAgent(alg: NewAlg) {
+  const pair = alg === 'ES384' ? generateKeyPairSync('ec', { namedCurve: 'secp384r1' }) : generateKeyPairSync(alg === 'ML-DSA-87' ? 'ml-dsa-87' : 'ml-dsa-65');
+  // Node's own JWK export, with only the members a cert key carries.
+  const exported = pair.publicKey.export({ format: 'jwk' }) as Record<string, string>;
+  const jwk = (alg === 'ES384'
+    ? { kty: 'EC', crv: 'P-384', x: exported['x']!, y: exported['y']! }
+    : { kty: 'AKP', alg, pub: exported['pub']! }) as AgentPublicKeyJwk;
+  // RFC 7638 / RFC 9964, written out: required members in lexicographic order.
+  const members = alg === 'ES384'
+    ? `{"crv":"P-384","kty":"EC","x":"${exported['x']}","y":"${exported['y']}"}`
+    : `{"alg":"${alg}","kty":"AKP","pub":"${exported['pub']}"}`;
+  const sign = (hex: string): string => {
+    const input = Buffer.from(`${AGENT_SIGNATURE_CONTEXT}${hex}`, 'utf8');
+    return (alg === 'ES384'
+      ? cryptoSign('sha384', input, { key: pair.privateKey, dsaEncoding: 'ieee-p1363' })
+      : cryptoSign(null, input, pair.privateKey)).toString('base64');
+  };
+  return {
+    alg,
+    jwk,
+    thumbprint: `sha256:${createHash('sha256').update(members).digest('hex')}`,
+    spki: (pair.publicKey.export({ type: 'spki', format: 'der' }) as Buffer).toString('base64'),
+    sign,
+  };
+}
+
+function sealedBy(a: ReturnType<typeof newAgent>, signature: Record<string, unknown>) {
+  return envelopeWith({
+    validated: true,
+    cert: { id: '00000000-0000-4000-8000-000000000002', thumbprint: a.thumbprint, expires_at: 1 },
+    agent_signature: signature,
+  });
+}
+
+describe.each(['ML-DSA-87', 'ML-DSA-65', 'ES384'] as const)('agent signature under a %s cert key', (alg) => {
+  const a = newAgent(alg);
+  const keys = buildAgentKeyRegistry([a.jwk]);
+  const good = { alg, content_hash: `sha256:${contentHex}`, signature: a.sign(contentHex) };
+
+  it('reads the JWK into the thumbprint the Server seals and the SPKI the key is', () => {
+    expect(agentJwkThumbprint(a.jwk)).toBe(a.thumbprint);
+    expect(agentJwkToSpki(a.jwk)).toBe(a.spki);
+    // Members the Server tolerates and does not store are not hashed.
+    expect(agentJwkThumbprint({ ...a.jwk, use: 'sig', kid: 'k1' })).toBe(a.thumbprint);
+  });
+
+  it('verifies a good sealed signature', () => {
+    const result = verifyChain([sealedBy(a, good)], vaultKeys, { agentKeys: keys });
+    expect(result.brokenAt).toBeUndefined();
+    expect(result.agentSignatures).toEqual({ present: 1, verified: 1 });
+  });
+
+  it('fails a signature over another content hash, and one by another key', () => {
+    const otherHex = createHash('sha256').update('something else').digest('hex');
+    expect(verifyChain([sealedBy(a, { ...good, signature: a.sign(otherHex) })], vaultKeys, { agentKeys: keys }).brokenAt?.code).toBe('CHAIN_AGENT_SIGNATURE_INVALID');
+    expect(verifyChain([sealedBy(a, { ...good, signature: newAgent(alg).sign(contentHex) })], vaultKeys, { agentKeys: keys }).brokenAt?.code).toBe('CHAIN_AGENT_SIGNATURE_INVALID');
+  });
+
+  it('a sealed alg that names another algorithm than the key is invalid, and the finding says which', () => {
+    expect(verifyAgentSignature(a.spki, { alg: 'EdDSA', contentHash: good.content_hash, signature: good.signature })).toBe('invalid');
+    const result = verifyChain([sealedBy(a, { ...good, alg: alg === 'ES384' ? 'ML-DSA-87' : 'ES384' })], vaultKeys, { agentKeys: keys });
+    expect(result.brokenAt).toMatchObject({ code: 'CHAIN_AGENT_SIGNATURE_INVALID', detail: expect.stringMatching(new RegExp(`that key is ${alg}`)) as unknown });
+  });
+
+  it('a signature that is not standard base64 at the algorithm length is malformed', () => {
+    const bytes = Buffer.from(good.signature, 'base64');
+    expect(verifyAgentSignature(a.spki, { alg, contentHash: good.content_hash, signature: bytes.subarray(1).toString('base64') })).toBe('malformed');
+    expect(verifyAgentSignature(a.spki, { alg, contentHash: good.content_hash, signature: `${good.signature} ` })).toBe('malformed');
+    expect(verifyAgentSignature(a.spki, { alg, contentHash: good.content_hash, signature: bytes.toString('hex') })).toBe('malformed');
+  });
+});
+
+describe('agent signature labels', () => {
+  it('an Ed25519 cert key still verifies as EdDSA, and is invalid under a new label', () => {
+    const spki = (agent.publicKey.export({ type: 'spki', format: 'der' }) as Buffer).toString('base64');
+    const signature = agentSign(agent.privateKey, contentHex);
+    expect(verifyAgentSignature(spki, { alg: 'EdDSA', contentHash: `sha256:${contentHex}`, signature })).toBe('ok');
+    expect(verifyAgentSignature(spki, { alg: 'ML-DSA-87', contentHash: `sha256:${contentHex}`, signature })).toBe('invalid');
+    expect(verifyAgentSignature(spki, { alg: 'ES256', contentHash: `sha256:${contentHex}`, signature })).toBe('malformed');
+  });
+
+  it('an ES384 signature verifies in either S half', () => {
+    const a = newAgent('ES384');
+    const order = BigInt('0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973');
+    const sig = Buffer.from(a.sign(contentHex), 'base64');
+    const flipped = Buffer.from(sig);
+    Buffer.from((order - BigInt(`0x${sig.subarray(48).toString('hex')}`)).toString(16).padStart(96, '0'), 'hex').copy(flipped, 48);
+    for (const s of [sig, flipped]) {
+      expect(verifyAgentSignature(a.spki, { alg: 'ES384', contentHash: `sha256:${contentHex}`, signature: s.toString('base64') })).toBe('ok');
+    }
   });
 });

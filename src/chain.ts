@@ -40,8 +40,9 @@ import {
   decodePredicate,
   deepEqual,
   describeUnsupportedAlgorithm,
-  ed25519JwkThumbprint,
-  ed25519JwkToSpki,
+  agentJwkThumbprint,
+  agentJwkToSpki,
+  agentKeyAlgorithm,
   extractAgentSignatureClaim,
   extractActorClaim,
   extractChainClaim,
@@ -161,19 +162,23 @@ export type AgentKeyRegistry = ReadonlyMap<string, string>;
  * entry only through the thumbprint that entry signed, so a key supplied for
  * the wrong cert is never checked against it: it simply matches nothing.
  * That is also why the source of a key needs no trust: the signed thumbprint
- * is what binds it. Throws `TypeError` on anything that is not an Ed25519 JWK.
+ * is what binds it. Throws `TypeError` on anything that is not an agent cert
+ * key JWK (see `AgentPublicKeyJwk`).
  */
+const AGENT_JWK_SHAPES =
+  'Expected { kty: "AKP", alg: "ML-DSA-87" | "ML-DSA-65", pub }, { kty: "EC", crv: "P-384", x, y }, or for a cert issued before Server 4.0.0 { kty: "OKP", crv: "Ed25519", x }, each member base64url.';
+
 export function buildAgentKeyRegistry(jwks: readonly AgentPublicKeyJwk[]): AgentKeyRegistry {
   if (!Array.isArray(jwks)) {
-    throw new TypeError('agentKeys must be an array of Ed25519 JWKs ({ kty: "OKP", crv: "Ed25519", x }).');
+    throw new TypeError(`agentKeys must be an array of agent cert key JWKs. ${AGENT_JWK_SHAPES}`);
   }
   const map = new Map<string, string>();
   jwks.forEach((jwk, i) => {
-    const thumbprint = ed25519JwkThumbprint(jwk);
-    const spki = ed25519JwkToSpki(jwk);
+    const thumbprint = agentJwkThumbprint(jwk);
+    const spki = agentJwkToSpki(jwk);
     if (thumbprint === null || spki === null) {
       throw new TypeError(
-        `agentKeys[${i}] is not an Ed25519 public-key JWK. Expected { kty: "OKP", crv: "Ed25519", x: <base64url of 32 bytes> }, the publicKeyJwk sent at cert exchange (also the cnf.jwk claim inside the certJws).`,
+        `agentKeys[${i}] is not an agent cert key JWK. ${AGENT_JWK_SHAPES} It is the publicKeyJwk sent at cert exchange (also the cnf.jwk claim inside the certJws).`,
       );
     }
     map.set(thumbprint, spki);
@@ -873,6 +878,12 @@ function checkSealedFederationWire(
   );
 }
 
+/** Whether a sealed `alg` names another algorithm than the cert key's own. */
+function agentSignatureLabelDiffers(spki: string, alg: unknown): boolean {
+  const name = agentKeyAlgorithm(spki)?.name;
+  return name !== undefined && alg !== (name === 'Ed25519' ? 'EdDSA' : name);
+}
+
 /**
  * Offline re-check of a sealed agent signature, on an entry that already
  * passed every other check (so its payload is the Server's signed bytes).
@@ -911,7 +922,7 @@ function checkAgentSignature(
       entry,
       result,
       'CHAIN_UNSUPPORTED_ALGORITHM',
-      `Agent signature for cert ${certLabel} could not be checked: this host cannot compute Ed25519 (an active OpenSSL FIPS provider carries no EdDSA). Not verified, and not tamper evidence.`,
+      `Agent signature for cert ${certLabel} could not be checked: this host cannot compute ${agentKeyAlgorithm(spki)?.name ?? 'the cert key\'s algorithm'}${agentKeyAlgorithm(spki)?.name === 'Ed25519' ? ' (an active OpenSSL FIPS provider carries no EdDSA)' : ''}. Not verified, and not tamper evidence.`,
     );
   }
   return failAfterSignature(
@@ -919,8 +930,8 @@ function checkAgentSignature(
     result,
     'CHAIN_AGENT_SIGNATURE_INVALID',
     outcome === 'malformed'
-      ? `Sealed agent_signature for cert ${certLabel} has a shape nothing can verify (alg must be EdDSA, content_hash sha256:<hex64>, signature 64 bytes of standard base64).`
-      : `Sealed agent_signature for cert ${certLabel} does not verify under the supplied key with thumbprint ${claim.certThumbprint}.`,
+      ? `Sealed agent_signature for cert ${certLabel} has a shape nothing can verify (alg must be ML-DSA-87, ML-DSA-65, ES384 or EdDSA, content_hash sha256:<hex64>, signature standard base64 at the algorithm's length).`
+      : `Sealed agent_signature for cert ${certLabel} does not verify under the supplied key with thumbprint ${claim.certThumbprint}${agentSignatureLabelDiffers(spki, claim.alg) ? `: it is sealed as ${String(claim.alg)}, and that key is ${agentKeyAlgorithm(spki)?.name ?? 'another algorithm'}` : ''}.`,
   );
 }
 
