@@ -7,7 +7,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { encode, rfc8949EncodeOptions } from 'cborg';
 import type { KeyStatementInput, TrustKeyInput } from '../key-statements.js';
 
-export type Alg = 'Ed25519' | 'ES256' | 'ML-DSA-65';
+export type Alg = 'Ed25519' | 'ES256' | 'ES384' | 'ML-DSA-65' | 'ML-DSA-87';
 
 export interface TestKey {
   privateKey: string;
@@ -21,14 +21,16 @@ export interface TestKey {
 
 export const CTY = 'application/vnd.agledger.key-statement+cbor';
 
-const STATEMENT_ALG: Record<Alg, number> = { Ed25519: -8, ES256: -7, 'ML-DSA-65': -49 };
+const STATEMENT_ALG: Record<Alg, number> = { Ed25519: -8, ES256: -7, ES384: -35, 'ML-DSA-65': -49, 'ML-DSA-87': -50 };
 
 export function makeKey(alg: Alg = 'Ed25519'): TestKey {
   const pair = alg === 'Ed25519'
     ? generateKeyPairSync('ed25519')
     : alg === 'ML-DSA-65'
       ? generateKeyPairSync('ml-dsa-65')
-      : generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+      : alg === 'ML-DSA-87'
+        ? generateKeyPairSync('ml-dsa-87')
+        : generateKeyPairSync('ec', { namedCurve: alg === 'ES384' ? 'secp384r1' : 'prime256v1' });
   const publicKey = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
   const privateKey = pair.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
   const digest = createHash('sha256').update(Buffer.from(publicKey, 'base64')).digest('hex');
@@ -87,9 +89,9 @@ export function signStatement(payload: Uint8Array, k: TestKey, o: HeaderOverride
     signature = randomBytes(64);
   } else {
     const key = { key: Buffer.from(k.privateKey, 'base64'), format: 'der' as const, type: 'pkcs8' as const };
-    signature = k.alg !== 'ES256'
-      ? sign(null, toBeSigned, key)
-      : sign('sha256', toBeSigned, { ...key, dsaEncoding: 'ieee-p1363' });
+    signature = k.alg === 'ES256' || k.alg === 'ES384'
+      ? sign(k.alg === 'ES384' ? 'sha384' : 'sha256', toBeSigned, { ...key, dsaEncoding: 'ieee-p1363' })
+      : sign(null, toBeSigned, key);
   }
   const inner = encode([protectedBstr, new Map(), payload, signature], rfc8949EncodeOptions);
   return Buffer.concat([Buffer.from([0xd2]), Buffer.from(inner)]);

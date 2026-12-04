@@ -54,7 +54,7 @@ export interface KeyAlgorithm {
   coseAlgs: readonly number[];
   /** Raw signature length; also the length of the all-zero unsigned sentinel. */
   signatureLength: number;
-  /** Whether THIS build can compute the algorithm (Ed25519, ES256 and ML-DSA today). */
+  /** Whether THIS build can compute the algorithm (Ed25519, ES256, ES384 and ML-DSA today). */
   verifiable: boolean;
   /** Node `asymmetricKeyType` the key material must carry. */
   nodeKeyType: 'ed25519' | 'ec' | 'ml-dsa-44' | 'ml-dsa-65' | 'ml-dsa-87';
@@ -62,11 +62,12 @@ export interface KeyAlgorithm {
   namedCurve: string | null;
   /**
    * Digest passed as the FIRST POSITIONAL argument to node:crypto verify().
-   * Part of algorithm identity (RFC 9053 §2.1 fixes SHA-256 to ES256), not a
+   * Part of algorithm identity (RFC 9053 §2.1 fixes SHA-256 to ES256 and
+   * SHA-384 to ES384), not a
    * caller choice: passing null for an EC key silently gets Node's
    * key-type-dispatched fallback, so the dispatcher refuses that combination.
    */
-  digest: 'sha256' | null;
+  digest: 'sha256' | 'sha384' | null;
   /** Signature encoding for ECDSA (COSE requires raw r||s, not DER). */
   dsaEncoding: 'ieee-p1363' | null;
 }
@@ -82,7 +83,9 @@ export interface KeyAlgorithm {
 const KEY_ALGORITHMS: Record<string, KeyAlgorithm> = {
   ed25519: Object.freeze({ name: 'Ed25519', coseAlgs: Object.freeze([-8, -19]), signatureLength: 64, verifiable: true, nodeKeyType: 'ed25519', namedCurve: null, digest: null, dsaEncoding: null } as const),
   'ec:prime256v1': Object.freeze({ name: 'ES256', coseAlgs: Object.freeze([-7, -9]), signatureLength: 64, verifiable: true, nodeKeyType: 'ec', namedCurve: 'prime256v1', digest: 'sha256', dsaEncoding: 'ieee-p1363' } as const),
-  'ec:secp384r1': Object.freeze({ name: 'ES384', coseAlgs: Object.freeze([-35]), signatureLength: 96, verifiable: false, nodeKeyType: 'ec', namedCurve: 'secp384r1', digest: null, dsaEncoding: null } as const),
+  // ES384 keeps the one label the Server writes, -35: dispatch is bound to the
+  // key, so the RFC 9864 ESP384 label (-51) is not needed and is not accepted.
+  'ec:secp384r1': Object.freeze({ name: 'ES384', coseAlgs: Object.freeze([-35]), signatureLength: 96, verifiable: true, nodeKeyType: 'ec', namedCurve: 'secp384r1', digest: 'sha384', dsaEncoding: 'ieee-p1363' } as const),
   'ec:secp521r1': Object.freeze({ name: 'ES512', coseAlgs: Object.freeze([-36]), signatureLength: 132, verifiable: false, nodeKeyType: 'ec', namedCurve: 'secp521r1', digest: null, dsaEncoding: null } as const),
   'ec:secp256k1': Object.freeze({ name: 'ES256K', coseAlgs: Object.freeze([-47]), signatureLength: 64, verifiable: false, nodeKeyType: 'ec', namedCurve: 'secp256k1', digest: null, dsaEncoding: null } as const),
   // ML-DSA (FIPS 204), pure, empty context, COSE labels from
@@ -249,7 +252,7 @@ export function verifyEd25519Bytes(
   }
 }
 
-// --- Key-dispatched signature verification (Ed25519 + ES256) ---
+// --- Key-dispatched signature verification ---
 
 /**
  * Perform the actual verify() call for a resolved algorithm, WITHOUT catching.
@@ -260,8 +263,9 @@ export function verifyEd25519Bytes(
  * `runtimeCanCompute`). Collapsing those two into one boolean is what made a
  * FIPS-locked host report an intact Ed25519 chain as forged.
  *
- * ES256 mirrors how the Server verifies it: SHA-256 digest passed
- * positionally, `dsaEncoding: 'ieee-p1363'` (COSE raw r||s, 64 bytes). The
+ * ES256 and ES384 mirror how the Server verifies them: the SHA-256 or SHA-384
+ * digest passed positionally, `dsaEncoding: 'ieee-p1363'` (COSE raw r||s, 64
+ * or 96 bytes). The
  * Server normalizes to low-S at sign time but, like the Server's verifier,
  * high-S is accepted here: ECDSA malleability changes the envelope bytes,
  * which the hash-link layer already pins.
@@ -333,6 +337,15 @@ const ALGORITHM_KATS = new Map<KeyAlgorithm, { spkiBase64: string; signatureBase
         'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEyJ40hViXjp41rIWYdbJT9bUHWVjYWpsOLKdc4F1L+c4reEK7WmCx1fI4sl0okBN/lNvhZT+0HZ44aUw5HKmFA==',
       signatureBase64:
         'eQ8fKfXT5GuBUz7gueqcq9hTmzrJlSuaoF/ukCPtKJsxqrynVgIREn/XMPKbdSHp7wMyFOEAgmbVfoMDnR5x/Q==',
+    },
+  ],
+  [
+    KEY_ALGORITHMS['ec:secp384r1'],
+    {
+      spkiBase64:
+        'MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEnBY5YY4NaY21MROLzLa8e3jw6c5j1ebNFv29jDnB+aNAGuxk1dGLJptcDTnsgpw45lR2hCjiKUseIf95Tao2LR9SrdhFajS4kU67c8kjg/pes9LO69ot8cQIfu+yToni',
+      signatureBase64:
+        'UevJXyi6EMz+GTK52SSfBb1A+Z8e4rojB/8AYjR9WaVvwU65cd8ih1hBWA3NuGsCPFryTiHQ+o6GQT8hg7XbIBrK/24XJwR9QnPAlojJM2GdAIiTstx+xkKYOmA5TnVQ',
     },
   ],
   [KEY_ALGORITHMS['ml-dsa-44'], ML_DSA_44_KAT],
@@ -455,8 +468,9 @@ function isFipsActive(): boolean {
  * the upgrade-vs-forgery distinction use `resolveKeyAlgorithm` first, as
  * `verifyCoseSign1` does).
  *
- * ES256 mirrors how the Server verifies it: SHA-256 digest passed
- * positionally, `dsaEncoding: 'ieee-p1363'` (COSE raw r||s, 64 bytes). The
+ * ES256 and ES384 mirror how the Server verifies them: the SHA-256 or SHA-384
+ * digest passed positionally, `dsaEncoding: 'ieee-p1363'` (COSE raw r||s, 64
+ * or 96 bytes). The
  * Server normalizes to low-S at sign time but, like the Server's verifier,
  * high-S is accepted here: ECDSA malleability changes the envelope bytes,
  * which the hash-link layer already pins.
@@ -538,7 +552,7 @@ export function decodeCoseSign1(bytes: Uint8Array): CoseSign1Parts | null {
  * Reconstructs Sig_structure = ["Signature1", protected_bstr, h'' (empty
  * external_aad), payload_bstr] per RFC 9052 §4.4, deterministically CBOR-
  * encodes it (RFC 8949 §4.2.1), and verifies under the algorithm the trusted
- * key commits to (Ed25519 or ES256). The producer used the exact same
+ * key commits to. The producer used the exact same
  * construction, so byte-equality is required.
  *
  * Returns:

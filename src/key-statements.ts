@@ -83,6 +83,7 @@ export type KeyStatementKind = (typeof KEY_STATEMENT_KINDS)[number];
 const STATEMENT_COSE_ALG: Readonly<Record<string, number>> = Object.freeze({
   Ed25519: -8,
   ES256: -7,
+  ES384: -35,
   'ML-DSA-44': -48,
   'ML-DSA-65': -49,
   'ML-DSA-87': -50,

@@ -39,6 +39,7 @@ function algOf(spki: string): KeyAlgorithm {
 const ed = generateKeyPairSync('ed25519');
 const es256 = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const es384 = generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
+const es512 = generateKeyPairSync('ec', { namedCurve: 'secp521r1' });
 
 describe('runtimeCanCompute', () => {
   it('confirms every verifiable algorithm on an unrestricted runtime', () => {
@@ -46,6 +47,7 @@ describe('runtimeCanCompute', () => {
     // probe would fail closed and downgrade all verification to "unsupported".
     expect(runtimeCanCompute(algOf(spkiBase64(ed.publicKey)))).toBe(true);
     expect(runtimeCanCompute(algOf(spkiBase64(es256.publicKey)))).toBe(true);
+    expect(runtimeCanCompute(algOf(spkiBase64(es384.publicKey)))).toBe(true);
   });
 
   it('is memoized per algorithm, so a chain of millions probes twice at most', () => {
@@ -54,9 +56,9 @@ describe('runtimeCanCompute', () => {
   });
 
   it('does not claim capability it cannot prove for a non-verifiable algorithm', () => {
-    // ES384 has no KAT because this build cannot compute it. The build gate
+    // ES512 has no KAT because this build cannot compute it. The build gate
     // (`verifiable: false`) is what stops it, and it must stop it first.
-    const alg = algOf(spkiBase64(es384.publicKey));
+    const alg = algOf(spkiBase64(es512.publicKey));
     expect(alg.verifiable).toBe(false);
     expect(runtimeCanCompute(alg)).toBe(false);
   });
@@ -78,13 +80,13 @@ describe('runtimeCanCompute', () => {
 
 describe('describeUnsupportedAlgorithm', () => {
   it('sends a build gap to the upgrade remedy', () => {
-    const detail = describeUnsupportedAlgorithm(spkiBase64(es384.publicKey));
-    expect(detail).toContain('ES384');
+    const detail = describeUnsupportedAlgorithm(spkiBase64(es512.publicKey));
+    expect(detail).toContain('ES512');
     expect(detail).toContain('upgrade the verifier');
   });
 
   it('never blames the chain for a build gap', () => {
-    expect(describeUnsupportedAlgorithm(spkiBase64(es384.publicKey))).toContain('NOT verified');
+    expect(describeUnsupportedAlgorithm(spkiBase64(es512.publicKey))).toContain('NOT verified');
   });
 
   it('falls back safely for key material that resolves to no algorithm', () => {

@@ -169,6 +169,20 @@ describe('key statement trust walk', () => {
     expect(anchoredKids(trust)).toEqual([c.kid, n.kid].sort());
   });
 
+  it('an ES384 key signs statements under COSE alg -35: it takes over from Ed25519 and hands over to ML-DSA-87', () => {
+    const c = makeKey();
+    const e = makeKey('ES384');
+    const q = makeKey('ML-DSA-87');
+    const first = statement('succession', e, { endorser: c, signers: [c, e], activatedAt: T1 });
+    const second = statement('succession', q, { endorser: e, signers: [e, q], activatedAt: T2 });
+    const trust = walk([row(c, T0), row(e, T1), row(q, T2)], [first, second], [q.digest]);
+    expect(trust.findings).toEqual([]);
+    expect(anchoredKids(trust)).toEqual([c.kid, e.kid, q.kid].sort());
+    // -7 is ES256's label: an ES384 signature under it is refused.
+    const bad = { ...first, cose: [signStatement(encodePayload(first.payload), c), signStatement(encodePayload(first.payload), e, { alg: -7 })] };
+    expect(codes(walk([], [bad], [c.digest]))).toEqual([['KEY_STATEMENT_INVALID', first.id]]);
+  });
+
   it('a second admission is a finding, dates nothing earlier, and cuts the key\'s edge back', () => {
     const c = makeKey();
     const n = makeKey();

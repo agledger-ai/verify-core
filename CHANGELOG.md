@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 
 - **ML-DSA vault keys (NIST FIPS 204).** ML-DSA-44, -65 and -87 keys, published as SPKI, verify under COSE `alg` -48, -49 and -50: pure ML-DSA with an empty context over the `Sig_structure`. The algorithm is taken from the key, a header `alg` that differs is `alg-mismatch`, and the unsigned sentinel is all zeros at the parameter set's signature length. Each set carries a known-answer vector, so a Node.js build without ML-DSA reports `CHAIN_UNSUPPORTED_ALGORITHM` rather than a failed signature, including when it cannot load the key at all. Chain entries, checkpoints, key statements, read-log checkpoints and Receipts all take it; agent signatures and federation stay Ed25519.
+- **ES384 vault keys.** A P-384 key verifies under COSE `alg` -35: ECDSA over SHA-384 with raw `r||s` signatures of 96 bytes, and an unsigned sentinel of 96 zero bytes. -35 is the only label taken, on chain entries and on key statements; a DER signature or a SHA-256 one does not verify. Before this release a P-384 key read as `CHAIN_UNSUPPORTED_ALGORITHM`.
 
 ## [2.3.0] - 2026-12-03
 

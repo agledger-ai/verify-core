@@ -4,7 +4,7 @@ The shared offline verification core for AGLedger audit chains. Decodes
 canonical **COSE_Sign1** envelopes (RFC 9052, tag 18) over in-toto v1
 Statement payloads, walks the per-record hash chain, and verifies the
 signature over each `Sig_structure` under the algorithm the verification key
-commits to (Ed25519, ES256, or ML-DSA), with no Server, no database, and no network.
+commits to (Ed25519, ES256, ES384 or ML-DSA), with no Server, no database, and no network.
 
 Reads exports and dumps from an AGLedger Server 2.0 or later. For exports from a 1.x Server, use `npm i @agledger/verify-core@1.5.0`, the last release that reads them.
 
@@ -65,7 +65,7 @@ cannot turn a check off without a word.
   the COSE protected header match the row columns.
 - **Envelope signature**: over the reconstructed `Sig_structure`, against the
   matched verification key, under the algorithm its SPKI commits to (Ed25519,
-  ES256, or ML-DSA-44, -65 or -87; anything else fails closed as
+  ES256, ES384, or ML-DSA-44, -65 or -87; anything else fails closed as
   `CHAIN_UNSUPPORTED_ALGORITHM`).
 - **Signed-kid binding**: the row's `signingKeyId` names the key the protected
   header signed. An entry that names a key but carries an all-zero signature
@@ -484,7 +484,7 @@ entry sealed.
 
 This package has no crypto of its own: it verifies through the host's Node
 runtime. An active OpenSSL FIPS provider carries no EdDSA, so **an Ed25519
-chain cannot be verified on a FIPS-locked host**. ES256 chains can.
+chain cannot be verified on a FIPS-locked host**. ES256 and ES384 chains can.
 
 That is reported as `CHAIN_UNSUPPORTED_ALGORITHM`, never as a signature
 failure. The two are kept apart because "I could not check this" and "I
@@ -508,6 +508,13 @@ entry verifies under its own key.
 ML-DSA needs a Node.js build whose OpenSSL carries it. On one that does not,
 an ML-DSA chain is `CHAIN_UNSUPPORTED_ALGORITHM` (upgrade Node.js), never a
 signature failure, the same way an Ed25519 chain reads on a FIPS-locked host.
+
+## ES384
+
+A vault key can be an ECDSA P-384 key, the algorithm a Server on a FIPS host
+signs with. Its signatures carry COSE `alg` -35 and are ECDSA over SHA-384 as
+raw `r||s` (96 bytes); the unsigned sentinel is 96 zero bytes. -35 is the only
+label taken for a P-384 key, on chain entries and on key statements.
 
 ### Asking about an algorithm directly
 

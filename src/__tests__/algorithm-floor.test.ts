@@ -16,7 +16,7 @@ import type { NormalizedEntry, VerificationKey } from '../chain.js';
  *
  * Exit criteria pinned here:
  *   - a conformant ES256 envelope verifies (ES256 support), and an
- *     algorithm past this build (ES384) yields CHAIN_UNSUPPORTED_ALGORITHM
+ *     algorithm past this build (ES512) yields CHAIN_UNSUPPORTED_ALGORITHM
  *     with valid:false (an upgrade signal, but never a pass);
  *   - a tampered-alg Ed25519 envelope yields a tamper-class failure, never an
  *     upgrade notice (one flipped header byte must not downgrade a forgery
@@ -193,30 +193,91 @@ describe('ES256 verification (ES256 support)', () => {
   });
 });
 
-describe('exit criterion preserved: an algorithm past this build fails closed', () => {
-  // ES384 is recognized in the table but not verifiable; it inherits the role
-  // ES256 played before it was verified: an upgrade signal, never a pass.
+describe('ES384 verification', () => {
   const es384 = generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
   const es384Key: VerificationKey = {
     keyId: ES_KEY_ID,
     spkiBase64: spkiBase64(es384.publicKey),
     source: 'supplied',
   };
+  const es384Signer = (tbs: Uint8Array) =>
+    new Uint8Array(cryptoSign('sha384', tbs, { key: es384.privateKey, dsaEncoding: 'ieee-p1363' }));
+  const envelope = buildEnvelope({ alg: -35, kidHex: ES_KEY_ID, position: 1, previousHash: null, signer: es384Signer });
+
+  it('resolves a P-384 key to ES384 with a 96-byte signature', () => {
+    expect(resolveKeyAlgorithm(es384Key.spkiBase64)).toMatchObject({ name: 'ES384', verifiable: true, signatureLength: 96, coseAlgs: [-35] });
+  });
+
+  it('a conformant ES384 envelope verifies, alone and in a chain', () => {
+    expect(verifyCoseSign1(envelope, es384Key.spkiBase64)).toBe('ok');
+    const result = verifyChain([toEntry(envelope, 1, null, ES_KEY_ID)], registry(es384Key));
+    expect(result.valid).toBe(true);
+    expect(result.entries[0]?.signature).toBe('ok');
+  });
+
+  it('a corrupted signature is invalid, not unsupported', () => {
+    const bad = buildEnvelope({
+      alg: -35, kidHex: ES_KEY_ID, position: 1, previousHash: null,
+      signer: (tbs) => { const sig = es384Signer(tbs); sig[10] = (sig[10] ?? 0) ^ 0xff; return sig; },
+    });
+    expect(verifyCoseSign1(bad, es384Key.spkiBase64)).toBe('invalid');
+  });
+
+  it('a SHA-256 ECDSA signature under the P-384 key does not verify', () => {
+    const wrongDigest = buildEnvelope({
+      alg: -35, kidHex: ES_KEY_ID, position: 1, previousHash: null,
+      signer: (tbs) => new Uint8Array(cryptoSign('sha256', tbs, { key: es384.privateKey, dsaEncoding: 'ieee-p1363' })),
+    });
+    expect(verifyCoseSign1(wrongDigest, es384Key.spkiBase64)).toBe('invalid');
+  });
+
+  it('a DER-encoded signature does not verify', () => {
+    const der = buildEnvelope({
+      alg: -35, kidHex: ES_KEY_ID, position: 1, previousHash: null,
+      signer: (tbs) => new Uint8Array(cryptoSign('sha384', tbs, es384.privateKey)),
+    });
+    expect(verifyCoseSign1(der, es384Key.spkiBase64)).toBe('invalid');
+  });
+
+  it('takes -35 only: the ES256 label, and ESP384 (-51), are alg-mismatch', () => {
+    for (const alg of [-7, -51, -8]) {
+      const other = buildEnvelope({ alg, kidHex: ES_KEY_ID, position: 1, previousHash: null, signer: es384Signer });
+      expect(verifyCoseSign1(other, es384Key.spkiBase64)).toBe('alg-mismatch');
+    }
+  });
+
+  it('reads 96 zero bytes as unsigned, and 64 zero bytes as a failed signature', () => {
+    const zero96 = buildEnvelope({ alg: -35, kidHex: ES_KEY_ID, position: 1, previousHash: null, signer: es384Signer, signatureOverride: new Uint8Array(96) });
+    expect(verifyCoseSign1(zero96, es384Key.spkiBase64)).toBe('unsigned');
+    const zero64 = buildEnvelope({ alg: -35, kidHex: ES_KEY_ID, position: 1, previousHash: null, signer: es384Signer, signatureOverride: new Uint8Array(64) });
+    expect(verifyCoseSign1(zero64, es384Key.spkiBase64)).toBe('invalid');
+  });
+});
+
+describe('exit criterion preserved: an algorithm past this build fails closed', () => {
+  // ES512 is recognized in the table but not verifiable: an upgrade signal,
+  // never a pass.
+  const es512 = generateKeyPairSync('ec', { namedCurve: 'secp521r1' });
+  const es512Key: VerificationKey = {
+    keyId: ES_KEY_ID,
+    spkiBase64: spkiBase64(es512.publicKey),
+    source: 'supplied',
+  };
   const envelope = buildEnvelope({
-    alg: -35,
+    alg: -36,
     kidHex: ES_KEY_ID,
     position: 1,
     previousHash: null,
     signer: (tbs) =>
-      new Uint8Array(cryptoSign('sha384', tbs, { key: es384.privateKey, dsaEncoding: 'ieee-p1363' })),
+      new Uint8Array(cryptoSign('sha512', tbs, { key: es512.privateKey, dsaEncoding: 'ieee-p1363' })),
   });
 
   it('verifyCoseSign1 reports unsupported-key-algorithm, never invalid or ok', () => {
-    expect(verifyCoseSign1(envelope, es384Key.spkiBase64)).toBe('unsupported-key-algorithm');
+    expect(verifyCoseSign1(envelope, es512Key.spkiBase64)).toBe('unsupported-key-algorithm');
   });
 
   it('the chain walk fails CHAIN_UNSUPPORTED_ALGORITHM with valid:false', () => {
-    const result = verifyChain([toEntry(envelope, 1, null, ES_KEY_ID)], registry(es384Key));
+    const result = verifyChain([toEntry(envelope, 1, null, ES_KEY_ID)], registry(es512Key));
     expect(result.valid).toBe(false);
     expect(result.brokenAt?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
     expect(result.entries[0]?.signature).toBe('unsupported');
