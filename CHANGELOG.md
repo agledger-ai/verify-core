@@ -34,6 +34,7 @@ Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and
 - **A result with entries under a classical key no seal covers reads `unanchored`**, where the walk reaches an ML-DSA key. The entries stay valid.
 - **A federation key statement that does not verify takes no part in the walk.** `buildFederationKeyRegistry` used to refuse the whole history; it now leaves out that statement and the keys it alone links, as the Server does, and refuses only a history that admits none of the pinned keys. Trusted keys are returned newest first.
 - **`KeyTrust` gains `closures`**, each key's counting closures signed by a trusted key, and a closure payload can carry `history`.
+- The README's federation key examples are ES384 keys, its history-seal example imports what it calls, and it lists ES384 among the classical algorithms a chain can mix with ML-DSA.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
 
 ## [2.2.0] - 2026-11-23

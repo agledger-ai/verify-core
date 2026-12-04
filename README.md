@@ -197,7 +197,7 @@ To check a head or a proof yourself:
 import { buildBatchHeadRegistry, checkBatchProof } from '@agledger/verify-core';
 
 // `keys` is a KeyRegistry (buildKeyRegistry, then applyKeyTrust when you pin).
-const heads = buildBatchHeadRegistry(exportData.exportMetadata.batchHeads ?? [], keys);
+const heads = buildBatchHeadRegistry(exportDocument.exportMetadata.batchHeads ?? [], keys);
 const head = heads.get(proof.batchId.toLowerCase());
 if (head?.state === 'ok') {
   // null when the proof reaches the signed root, else what is wrong with it.
@@ -236,7 +236,9 @@ written is held to the first seal written after its retirement, since every
 seal covers every chain's tip.
 
 ```ts
-const result = verifyAuditExport(exportData, { trustAnchors: ['sha256:<the ML-DSA key>'] });
+import { verifyAuditExport } from '@agledger/verify-core';
+
+const result = verifyAuditExport(exportDocument, { trustAnchors: ['sha256:<the ML-DSA key>'] });
 result.historySeal; // { sealed: 12, unsealed: 0, unsealedKeys: [] }
 result.optionalChecks.history_seal; // 'applied'
 ```
@@ -541,7 +543,7 @@ so the messages it sealed still verify:
 ```ts
 import { verifyAuditExport } from '@agledger/verify-core';
 
-const result = verifyAuditExport(exportDocument, { federationKeys: { 'hub-b': 'MCowBQYDK2VwAyEA...' } });
+const result = verifyAuditExport(exportDocument, { federationKeys: { 'hub-b': 'MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE...' } });
 
 console.log(result.federationWire); // e.g. { present: 2, verified: 2, failed: 0, afterRetirement: 0 }
 ```
@@ -559,7 +561,7 @@ const response = await fetch('https://hub-b.example.com/.well-known/agledger-fed
 const history = (await response.json()) as FederationKeyHistoryDocument;
 
 const result = verifyAuditExport(exportDocument, {
-  federationKeys: [{ hubId: 'hub-b', publicKey: 'MCowBQYDK2VwAyEA...', history }],
+  federationKeys: [{ hubId: 'hub-b', publicKey: 'MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE...', history }],
 });
 ```
 
@@ -662,8 +664,8 @@ signature algorithm, so a chain signed under it holds against a forger with a
 quantum computer, which Ed25519 and ES256 do not. Signatures are pure ML-DSA
 with an empty context over the same `Sig_structure`, and the unsigned sentinel
 is all zeros at the parameter set's signature length (2420, 3309 or 4627
-bytes). A chain can mix Ed25519 or ES256 history with ML-DSA history; each
-entry verifies under its own key.
+bytes). A chain can mix Ed25519, ES256 or ES384 history with ML-DSA history;
+each entry verifies under its own key.
 
 ML-DSA needs a Node.js build whose OpenSSL carries it. On one that does not,
 an ML-DSA chain is `CHAIN_UNSUPPORTED_ALGORITHM` (upgrade Node.js), never a
