@@ -1743,7 +1743,7 @@ export function pinPredatesSuccessors(
  */
 export function pinPredatesDetail(successorPins: readonly string[]): string {
   const keys = successorPins.join(', ');
-  return `The trust anchor given is a key from before this Server moved to ML-DSA. It signed the handover to ${keys}, and a classical signature does not anchor an ML-DSA key, so the keys after it, and what they signed or retired, are not anchored from this pin. Nothing else failed: with ${successorPins.length === 1 ? 'that key' : 'those keys'} pinned as well, everything here verifies. This is not a trusted verdict and not evidence of tampering. Confirm the Server's current pin with its operator (it is the anchoredFrom an export states and the pin the installer prints) and verify again with it.`;
+  return `The trust anchor given is a key from before this Server moved to ML-DSA. It signed the handover to ${keys}, and a classical signature does not anchor an ML-DSA key, so the keys after it, and what they signed or retired, are not anchored from this pin. Nothing else failed: with ${successorPins.length === 1 ? 'that key' : 'those keys'} pinned as well, everything here verifies. This is not a trusted verdict and not evidence of tampering. Confirm the Server's current pin with its operator (the installer prints it) and verify again with it.`;
 }
 
 /**
