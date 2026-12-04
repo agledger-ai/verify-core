@@ -325,7 +325,8 @@ export interface SignatureOutcome {
    *   entry is not verified and the result is not valid. Never tamper
    *   evidence either: distinguishing it from `invalid` is the whole point,
    *   since only `invalid` means a signature was checked and failed. A result
-   *   whose only failures are this reads `unverifiable`, not `failed` (see
+   *   whose only failures are this, under algorithms this build supports and
+   *   this host refused, reads `unverifiable`, not `failed` (see
    *   `unverifiableVerdict`).
    * - `pending`: the entry was written under the batched signing cadence and
    *   no batch head covers it yet, inside the time the Server lets one wait.

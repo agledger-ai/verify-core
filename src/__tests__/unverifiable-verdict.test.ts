@@ -32,6 +32,7 @@ const { verifyAuditExport } = await import('../audit-export.js');
 const { isUnverifiable, unverifiableVerdict, verdictOf, sealedVerdict } = await import('../key-statements.js');
 const { unverifiableDetail } = await import('../primitives.js');
 const { load, resignedUnder, ed25519HistoryEs384Successor } = await import('./export-fixtures.js');
+const { generateKeyPairSync } = await import('node:crypto');
 const { makeKey } = await import('./key-statements-helpers.js');
 type VerifyExportResult = import('../audit-export.js').VerifyExportResult;
 
@@ -40,20 +41,43 @@ const codesOf = (r: VerifyExportResult): string[] => [
   ...r.keyTrust.findings.map((f) => f.code),
 ];
 
+/** A real SPKI DER public key, base64, of a type this build does not verify. */
+const foreignKey = (type: 'x25519' | 'rsa'): string =>
+  (type === 'rsa' ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : generateKeyPairSync('x25519'))
+    .publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+
+/** Every embedded key of an export replaced by `spki`, under the same ids. */
+function swapEmbeddedKeys(exp: ReturnType<typeof load>, spki: string): void {
+  const m = exp.exportMetadata as Record<string, unknown>;
+  const keys = m.signingPublicKeys as Record<string, string>;
+  for (const kid of Object.keys(keys)) keys[kid] = spki;
+  if (typeof m.signingPublicKey === 'string') m.signingPublicKey = spki;
+}
+
 describe('isUnverifiable and unverifiableVerdict', () => {
-  it('holds only for an invalid result whose every failure is CHAIN_UNSUPPORTED_ALGORITHM', () => {
-    expect(isUnverifiable({ valid: false, failureCodes: ['CHAIN_UNSUPPORTED_ALGORITHM', 'CHAIN_UNSUPPORTED_ALGORITHM'] })).toBe(true);
-    expect(isUnverifiable({ valid: false, failureCodes: ['CHAIN_UNSUPPORTED_ALGORITHM', 'CHAIN_HASH_MISMATCH'] })).toBe(false);
-    expect(isUnverifiable({ valid: false, failureCodes: ['CHAIN_UNSUPPORTED_ALGORITHM', 'KEY_STATEMENT_INVALID'] })).toBe(false);
-    expect(isUnverifiable({ valid: false, failureCodes: [] })).toBe(false);
-    expect(isUnverifiable({ valid: true, failureCodes: ['CHAIN_UNSUPPORTED_ALGORITHM'] })).toBe(false);
+  const U = 'CHAIN_UNSUPPORTED_ALGORITHM';
+  const host = [{ algorithm: 'Ed25519', cause: 'host' as const }];
+  it('holds only for an invalid result whose every failure is CHAIN_UNSUPPORTED_ALGORITHM under algorithms this host refused', () => {
+    expect(isUnverifiable({ valid: false, failureCodes: [U, U], algorithms: host })).toBe(true);
+    expect(isUnverifiable({ valid: false, failureCodes: [U, 'CHAIN_HASH_MISMATCH'], algorithms: host })).toBe(false);
+    expect(isUnverifiable({ valid: false, failureCodes: [U, 'KEY_STATEMENT_INVALID'], algorithms: host })).toBe(false);
+    expect(isUnverifiable({ valid: false, failureCodes: [], algorithms: host })).toBe(false);
+    expect(isUnverifiable({ valid: true, failureCodes: [U], algorithms: host })).toBe(false);
+  });
+
+  it('does not hold when any algorithm behind it is one this build cannot compute, or when none is named', () => {
+    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [{ algorithm: null, cause: 'build' }] })).toBe(false);
+    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [{ algorithm: 'ES512', cause: 'build' }] })).toBe(false);
+    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [...host, { algorithm: null, cause: 'build' }] })).toBe(false);
+    expect(isUnverifiable({ valid: false, failureCodes: [U], algorithms: [] })).toBe(false);
   });
 
   it('takes precedence over the unanchored readings, and does not run them when it holds', () => {
     const otherwise = vi.fn(() => 'unanchored' as const);
-    expect(unverifiableVerdict({ valid: false, failureCodes: ['CHAIN_UNSUPPORTED_ALGORITHM'] }, otherwise)).toBe('unverifiable');
+    expect(unverifiableVerdict({ valid: false, failureCodes: [U], algorithms: host }, otherwise)).toBe('unverifiable');
     expect(otherwise).not.toHaveBeenCalled();
-    expect(unverifiableVerdict({ valid: false, failureCodes: ['CHAIN_SIGNING_KEY_UNANCHORED'] }, otherwise)).toBe('unanchored');
+    expect(unverifiableVerdict({ valid: false, failureCodes: ['CHAIN_SIGNING_KEY_UNANCHORED'], algorithms: host }, otherwise)).toBe('unanchored');
+    expect(unverifiableVerdict({ valid: false, failureCodes: [U], algorithms: [{ algorithm: null, cause: 'build' }] }, () => 'failed')).toBe('failed');
   });
 });
 
@@ -139,7 +163,7 @@ describe('verifyAuditExport on a host whose runtime refuses Ed25519', () => {
 });
 
 describe('verifyAuditExport over a key this build cannot compute', () => {
-  it('an ES512 export is unverifiable, and the remedy is to upgrade the verifier', () => {
+  it('an ES512 export is failed, with uncomputable naming the build as the cause', () => {
     const es512 = makeKey('ES512');
     const exp = resignedUnder(es512);
     const m = exp.exportMetadata;
@@ -149,12 +173,35 @@ describe('verifyAuditExport over a key this build cannot compute', () => {
     m.signingPublicKeys = { [es512.kid]: es512.publicKey };
     const r = verifyAuditExport(exp);
     expect(r.valid).toBe(false);
-    expect(r.verdict).toBe('unverifiable');
+    expect(r.verdict).toBe('failed');
     expect(r.uncomputable).toEqual({ count: 3, algorithms: [{ algorithm: 'ES512', cause: 'build' }] });
-    const detail = unverifiableDetail(r.uncomputable);
-    expect(detail).toMatch(/^3 signature checks under ES512 could not be computed by this verifier build\./);
-    expect(detail).toMatch(/Upgrade the verifier/);
-    expect(detail).not.toMatch(/Re-run the verification on a host/);
+    expect(r.brokenAt?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+    expect(r.brokenAt?.detail).toMatch(/[Uu]pgrade/);
+  });
+
+  for (const type of ['x25519', 'rsa'] as const) {
+    it(`an untampered export whose keys are ${type} keys is failed`, () => {
+      const exp = load('valid.json');
+      swapEmbeddedKeys(exp, foreignKey(type));
+      const r = verifyAuditExport(exp);
+      expect(r.verdict).toBe('failed');
+      expect(r.uncomputable.algorithms).toEqual([{ algorithm: null, cause: 'build' }]);
+    });
+  }
+
+  it('Ed25519 entries this host refused beside one entry under an unrecognized key type are failed', () => {
+    const ed25519 = makeKey('Ed25519');
+    const other = makeKey('ES384');
+    const exp = resignedUnder((i) => (i === 2 ? other : ed25519));
+    const m = exp.exportMetadata;
+    delete m.checkpointEvidence;
+    delete m.signingKeyWindows;
+    delete m.signingKeyStatements;
+    m.signingPublicKeys = { [ed25519.kid]: ed25519.publicKey, [other.kid]: foreignKey('x25519') };
+    const r = verifyAuditExport(exp);
+    expect(r.entries.every((e) => e.code === 'CHAIN_UNSUPPORTED_ALGORITHM')).toBe(true);
+    expect(r.uncomputable.algorithms).toEqual(expect.arrayContaining([{ algorithm: 'Ed25519', cause: 'host' }, { algorithm: null, cause: 'build' }]));
+    expect(r.verdict).toBe('failed');
   });
 });
 

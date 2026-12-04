@@ -514,7 +514,9 @@ export function uncomputableAlgorithms(publicKeys: Iterable<string>): Uncomputab
  * many signature checks could not be computed and under which algorithms,
  * that nothing was found wrong and nothing was verified, that it is neither
  * evidence of tampering nor a pass, and the remedy for each cause. Built from
- * the same claims as the `CHAIN_UNSUPPORTED_ALGORITHM` detail lines.
+ * the same claims as the `CHAIN_UNSUPPORTED_ALGORITHM` detail lines. Show it
+ * only where the verdict is `unverifiable`: it says nothing was found wrong,
+ * which a `failed` result does not support.
  */
 export function unverifiableDetail(uncomputable: Uncomputable): string {
   const { count, algorithms } = uncomputable;

@@ -496,8 +496,9 @@ export interface VerifyExportResult {
   /**
    * The signature checks that could not be computed on this host or by this
    * build (`CHAIN_UNSUPPORTED_ALGORITHM`, wherever it was reported), and the
-   * algorithms of the export's keys behind them. `unverifiableDetail` gives
-   * the sentence to show for it.
+   * algorithms of the export's keys behind them, on any verdict. Where the
+   * verdict is `unverifiable`, `unverifiableDetail` gives the sentence to show
+   * for it.
    */
   uncomputable: Uncomputable;
   /**
@@ -506,9 +507,10 @@ export interface VerifyExportResult {
    * none that anchored a signature, is `unanchored`, which is not a trusted
    * verdict. So is a pinned result that failed only because the pin anchored
    * no signature (`valid: false`; see `verdictOf`). A result whose only
-   * failures are signatures this host or build could not compute is
-   * `unverifiable` (`valid: false`; see `unverifiableVerdict`): nothing was
-   * found wrong, and nothing was verified.
+   * failures are signatures under algorithms this build supports and this
+   * host refused to compute is `unverifiable` (`valid: false`; see
+   * `unverifiableVerdict`): nothing was found wrong, and nothing was verified.
+   * One under an algorithm this build cannot compute stays `failed`.
    */
   verdict: Verdict;
 }
@@ -815,7 +817,7 @@ export function verifyAuditExport(
     receipts: receipts.counts,
     keyTrust,
     uncomputable,
-    verdict: unverifiableVerdict({ valid, failureCodes }, () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
+    verdict: unverifiableVerdict({ valid, failureCodes, algorithms: uncomputable.algorithms }, () => sealedVerdict(verdictOf({ valid, keyTrust }, () => {
       const { trustAnchors: _pinned, distrustedKeys: _distrusted, ...unpinned } = options;
       return verifyAuditExport(exportData, unpinned).valid;
     }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal)),

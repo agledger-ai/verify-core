@@ -63,6 +63,7 @@ import {
   sha256Hex,
   verifySignatureBytes,
   type KeyAlgorithm,
+  type UncomputableAlgorithm,
 } from './primitives.js';
 import { instantMs, instantUs, rfc3339Ms } from './instant.js';
 import { assertKnownOptions } from './options.js';
@@ -1678,24 +1679,41 @@ export type KeyTrustStatus = 'walked' | 'no_anchor' | 'no_anchored_signature';
  * is valid but rests on nothing pinned, or when the only thing that failed is
  * that nothing is signed by a key the pinned trustAnchors anchor (see
  * {@link verdictOf}). `unverifiable` when it is not valid and every failure is
- * a signature this host or this build could not compute
- * (`CHAIN_UNSUPPORTED_ALGORITHM`): nothing was found wrong and nothing was
- * verified (see {@link unverifiableVerdict}). Read this rather than `valid`
+ * a signature under an algorithm this build supports and this host refused to
+ * compute (`CHAIN_UNSUPPORTED_ALGORITHM`, cause `host`): nothing was found
+ * wrong and nothing was verified (see {@link unverifiableVerdict}). Read this rather than `valid`
  * alone: a valid result with no `trustAnchors` is `unanchored`.
  */
 export type Verdict = 'trusted' | 'unanchored' | 'unverifiable' | 'failed';
 
 /**
  * Whether a result is `unverifiable`: it is not valid, at least one failure
- * is `CHAIN_UNSUPPORTED_ALGORITHM` (a signature this host refused to compute,
- * or one under an algorithm this build cannot compute), and no failure is
- * anything else. `failureCodes` is every failure the result reports, uncapped:
- * its entries', its key-statement findings', and its count, checkpoint,
- * receipt and read-log findings'. An entry the verifier never reached carries
- * no failure of its own and adds nothing here.
+ * is `CHAIN_UNSUPPORTED_ALGORITHM`, no failure is anything else, and the
+ * algorithms behind them (`uncomputable.algorithms`) name at least one, every
+ * one of which this build supports and this host refused to compute (cause
+ * `host`).
+ *
+ * The verdict is reserved for a refusal the verifier itself establishes on
+ * this host: cause `host` rests on this build's own known-answer test of the
+ * algorithm (`runtimeCanCompute`), which nothing in the artifact can change.
+ * So on a host that computes every algorithm this build supports, no artifact
+ * reads `unverifiable`. A key of a type this build cannot compute (cause
+ * `build`) is named by the artifact alone, and anyone holding the artifact can
+ * put one there, so a result with one among its keys is `failed`, as is a
+ * result that names no algorithm.
+ *
+ * `failureCodes` is every failure the result reports, uncapped: its entries',
+ * its key-statement findings', and its count, checkpoint, receipt and read-log
+ * findings'. An entry the verifier never reached carries no failure of its own
+ * and adds nothing here.
  */
-export function isUnverifiable(result: { valid: boolean; failureCodes: Iterable<string> }): boolean {
+export function isUnverifiable(result: {
+  valid: boolean;
+  failureCodes: Iterable<string>;
+  algorithms: readonly UncomputableAlgorithm[];
+}): boolean {
   if (result.valid) return false;
+  if (result.algorithms.length === 0 || result.algorithms.some((a) => a.cause !== 'host')) return false;
   let couldNotCompute = false;
   for (const code of result.failureCodes) {
     if (code !== 'CHAIN_UNSUPPORTED_ALGORITHM') return false;
@@ -1709,12 +1727,15 @@ export function isUnverifiable(result: { valid: boolean; failureCodes: Iterable<
  * `unverifiable` when {@link isUnverifiable} holds, and otherwise whatever
  * `otherwise` gives (`sealedVerdict(verdictOf(...))`, which is called only
  * then, so its reruns cost nothing on an unverifiable result). So a real
- * failure anywhere is `failed`, a result that failed only to compute is
- * `unverifiable`, and the `unanchored` readings of a pin that was not met or
+ * failure anywhere is `failed`, a result that failed only because this host
+ * refused algorithms this build supports is `unverifiable`, and the `unanchored` readings of a pin that was not met or
  * that predates the move to ML-DSA apply only when nothing was left
  * uncomputed. `valid` is unchanged: an unverifiable result is not valid.
  */
-export function unverifiableVerdict(result: { valid: boolean; failureCodes: Iterable<string> }, otherwise: () => Verdict): Verdict {
+export function unverifiableVerdict(
+  result: { valid: boolean; failureCodes: Iterable<string>; algorithms: readonly UncomputableAlgorithm[] },
+  otherwise: () => Verdict,
+): Verdict {
   return isUnverifiable(result) ? 'unverifiable' : otherwise();
 }
 

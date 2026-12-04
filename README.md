@@ -57,10 +57,10 @@ Read `verdict` rather than `valid`: a valid result with no `trustAnchors` is
 - `unanchored`: every check passed, but nothing you pinned backs it (see
   "Anchoring keys"). Also a pinned result that fails only because the pin was
   not met, or only because the pin predates the move to ML-DSA.
-- `unverifiable`: `valid` is false, and every failure is a signature this
-  host or this build could not compute (`CHAIN_UNSUPPORTED_ALGORITHM`).
-  Nothing was found wrong and nothing was verified (see "Verifying on a
-  FIPS-locked host").
+- `unverifiable`: `valid` is false, and every failure is a signature under
+  an algorithm this build supports and this host refused to compute
+  (`CHAIN_UNSUPPORTED_ALGORITHM`). Nothing was found wrong and nothing was
+  verified (see "Verifying on a FIPS-locked host").
 - `failed`: anything else that failed. A real failure anywhere (a hash
   mismatch, a signature that was checked and did not verify, a key-statement
   finding, a count that does not hold) is `failed`, whatever else is
@@ -697,14 +697,26 @@ failure. The two are kept apart because "I could not check this" and "I
 checked this and it failed" lead to opposite conclusions, and only one of them
 is grounds for a tamper investigation.
 
-When every failure of a result is one of these, its `verdict` is
+When every failure of a result is one of these, and every algorithm behind
+them is one this build supports and this host refused, its `verdict` is
 `unverifiable`: nothing was found wrong and nothing was verified. `valid`
 stays false, because an unverified chain is not a verified one, and every
 failure is still listed in `entries` and `brokenAt`. Anything else failing
-beside them makes the verdict `failed`. `result.uncomputable` counts the
-signature checks that could not be computed and names the algorithms behind
-them, each with its cause (`host`: this build supports it and the runtime
-refused it; `build`: this build cannot compute it), and
+beside them makes the verdict `failed`.
+
+The verdict is reserved for a refusal the verifier establishes on this host
+itself: whether the host computes an algorithm is decided by this build's own
+known-answer test, which nothing in the export can change. So on a host that
+computes every algorithm this build supports, no export reads `unverifiable`.
+A key of a type this build cannot compute (an unrecognized key type, or
+ES512 or ES256K) is something the export alone asserts, so a result with one
+among its keys reads `failed`, with the detail on each entry saying to upgrade
+the verifier.
+
+`result.uncomputable` counts the signature checks that could not be computed
+and names the algorithms behind them, each with its cause (`host`: this build
+supports it and the runtime refused it; `build`: this build cannot compute
+it), on any verdict. Where the verdict is `unverifiable`,
 `unverifiableDetail(result.uncomputable)` gives the sentence to show:
 
 ```ts
