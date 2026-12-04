@@ -60,11 +60,15 @@ The three manifests share one shape.
    nothing else. The names are `ML-DSA-87`, `ML-DSA-65`, `ES384`, `Ed25519`, `ES256`.
 2. Run the verifier for the vector's kind over `file`, with `options`.
 3. `expect: "pass"`: the verifier reports no failure. `expect: "fail"`: its first failure carries
-   `failureCode`, at chain position `brokenAt` when the vector gives one.
+   `failureCode`, at chain position `brokenAt` when the vector gives one. In a dump, the first
+   failure is the first chain or read-log failure; a key-statement finding is the failure only
+   when there is none, since a broken key statement usually shows again as the chain entries that
+   rest on it.
 4. `expectVerdict`, when present, equals the verdict the verifier reports. When absent, a pass
-   given `trustAnchors` reads `trusted`. It is present on a pass that is not a clean trusted
-   reading: entries under a key of an older algorithm that no history seal covers yet, or an
-   entry of the batched cadence still inside its grace.
+   given `trustAnchors` reads `trusted`. It is present on a pass that is not a trusted
+   reading: entries under a key of an older algorithm that no history seal covers yet read
+   `unanchored`. An entry of the batched cadence still inside its grace is not such a case: it is
+   pending, and the verdict stays `trusted`.
 5. `expectSignatureCoverage`, when present, equals the counts the verifier reports.
 
 A runner fails loudly when a pass vector fails, a fail vector passes, or a fail vector fails with

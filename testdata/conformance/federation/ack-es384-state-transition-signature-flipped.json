@@ -1,9 +1,9 @@
 {
   "subject": "ack",
   "kind": "ack",
-  "recordId": "0215de61-b368-4c0c-a399-e2c95af307f9",
+  "recordId": "08ef7c96-7390-48c7-b7f4-c19057d04167",
   "value": "FULFILLED",
-  "serverTimestamp": "2026-12-04T05:20:14.500Z",
-  "serverSignature": "-13oVtSyW5LItqeAtyKzAMJX4NdoOW5PohBOhSYCFtfZgituoNdODsEkyp0x85j0avWLMwg4kKUYHLTmAllB4KTarPGPpVfG8CB4dvme9GOB66g-RudA1cZwzfLkxcOu",
+  "serverTimestamp": "2026-12-04T06:57:45.941Z",
+  "serverSignature": "YRCozt6Zj1MAEUxe9SkgABT_sXow1qrCf0Gc0gpj4g1ukhnKtvfWZDbclfaVaZjvegODCYS9AbHy4C-rZIOoyrrEWC12Mhb8USt9VtyWzrebfbkd4-81Og5SGeGhX4zv",
   "signerPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP"
 }
