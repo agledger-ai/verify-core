@@ -1,0 +1,56 @@
+{
+  "subject": "wire",
+  "entryType": "FEDERATION_STATE_SYNC",
+  "recordId": "64b146dc-98e8-4056-ae6e-0c7da2165c63",
+  "payload": {
+    "wire": {
+      "body": {
+        "type": "test-generic-v1",
+        "state": "ACTIVE",
+        "recordId": "64b146dc-98e8-4056-ae6e-0c7da2165c63",
+        "schemaRef": {
+          "type": "test-generic-v1",
+          "version": "1",
+          "publisher": "firing-peer",
+          "manifestDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "operatingMode": "cleartext",
+        "idempotencyKey": "4aebaee9-868c-4afa-9d9b-0a177c0f868c",
+        "performerAgentId": "2114f9a8-ca78-4799-b5aa-428682bec97a",
+        "principalAgentId": "9e8938e5-e805-4d1d-b060-5d2791ee4229"
+      },
+      "path": "/federation/v1/state-transitions",
+      "nonce": "bbd4cb6fa17774ce28ec02a185513376",
+      "method": "POST",
+      "scheme": "agledger.federation.v2",
+      "bodyHash": "4e0d3631d979a76918cea23b7308a9351c15f4b036186fcde4e942e73456216d",
+      "signature": "l38hE1iJWSDL7kRbCsfOJBV6HW3I4KqN1dZcNETL+0XhruZlcgQ+PDyYHgvHkZ0nKJljn9h9rTgB7Wff8u+TpSw2GCaXqRQ+Anr3DO7ur7Y7eQY1gGEQU/O5JaoxFMfn",
+      "timestamp": "2026-12-04T05:20:14.329Z",
+      "senderHubId": "0195f000-0000-7000-8000-0000000000b2",
+      "recipientHubId": "0195f000-0000-7000-8000-0000000000a0",
+      "senderPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEdKJLwGbh5QD4CaS/RQJKH9BmLce9sXwZN7dAk+f4zxaeGwqQbOBF1IMuPhU6y8b9SvlRZEeihEKYGPG+V2RKggrSuhdpTFsFQLMxbIsCwayG5L1zXUXbPuJpG0zwotYF"
+    },
+    "state": "ACTIVE",
+    "origin": {
+      "recordId": "64b146dc-98e8-4056-ae6e-0c7da2165c63",
+      "peerHubId": "0195f000-0000-7000-8000-0000000000b2"
+    },
+    "outcome": "inserted",
+    "peerHubId": "0195f000-0000-7000-8000-0000000000b2",
+    "schemaRef": {
+      "type": "test-generic-v1",
+      "version": "1",
+      "publisher": "firing-peer",
+      "manifestDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "recordType": "test-generic-v1",
+    "performerAgentId": "2114f9a8-ca78-4799-b5aa-428682bec97a",
+    "principalAgentId": "9e8938e5-e805-4d1d-b060-5d2791ee4229"
+  },
+  "keys": [
+    {
+      "hubId": "0195f000-0000-7000-8000-0000000000b2",
+      "publicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEdKJLwGbh5QD4CaS/RQJKH9BmLce9sXwZN7dAk+f4zxaeGwqQbOBF1IMuPhU6y8b9SvlRZEeihEKYGPG+V2RKggrSuhdpTFsFQLMxbIsCwayG5L1zXUXbPuJpG0zwotYF"
+    }
+  ]
+}

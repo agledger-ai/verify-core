@@ -2,10 +2,10 @@
   "description": "EXPORT-kind conformance corpus for @agledger/verify-core verifyAuditExport. Each vector is a REAL /audit-export document produced by the AGLedger Server, then tamper-transformed; pass/fail + canonical FailureCode are asserted by the corpus runner.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-12-03T08:11:57.282Z",
+  "generatedAt": "2026-12-04T05:20:14.670Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
-    "serverVersion": "3.0.0",
+    "serverVersion": "4.0.0",
     "formatVersion": "2.0"
   },
   "vectors": [
@@ -21,7 +21,10 @@
         "unsigned": 0,
         "skipped": 0
       },
-      "note": "Clean 3-entry signed chain verified against out-of-band keys."
+      "note": "Clean 3-entry signed chain verified against out-of-band keys.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/position-gap.json",
@@ -29,7 +32,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_POSITION_GAP",
       "brokenAt": 3,
-      "note": "Entry 2 row chainPosition renumbered to 5: monotonic position broken; after sort the gap surfaces at the position-3 entry."
+      "note": "Entry 2 row chainPosition renumbered to 5: monotonic position broken; after sort the gap surfaces at the position-3 entry.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/genesis-invalid.json",
@@ -37,7 +43,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_GENESIS_INVALID",
       "brokenAt": 1,
-      "note": "Genesis entry carries a non-null previousHash: the chain head was removed."
+      "note": "Genesis entry carries a non-null previousHash: the chain head was removed.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/link-broken.json",
@@ -45,7 +54,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_LINK_BROKEN",
       "brokenAt": 2,
-      "note": "Entry 2 previousHash no longer matches entry 1 payloadHash."
+      "note": "Entry 2 previousHash no longer matches entry 1 payloadHash.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/hash-mismatch.json",
@@ -53,7 +65,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_HASH_MISMATCH",
       "brokenAt": 2,
-      "note": "Stored payloadHash on entry 2 != sha256(coseSign1)."
+      "note": "Stored payloadHash on entry 2 != sha256(coseSign1).",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/malformed-entry.json",
@@ -61,7 +76,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_MALFORMED_ENTRY",
       "brokenAt": 2,
-      "note": "Entry 2 is missing the coseSign1 field."
+      "note": "Entry 2 is missing the coseSign1 field.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/cose-decode-failed.json",
@@ -69,7 +87,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_COSE_DECODE_FAILED",
       "brokenAt": 2,
-      "note": "Entry 2 coseSign1 is non-COSE bytes (hash re-stamped so decode is what fails)."
+      "note": "Entry 2 coseSign1 is non-COSE bytes (hash re-stamped so decode is what fails).",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/cose-header-mismatch.json",
@@ -77,7 +98,21 @@
       "expect": "fail",
       "failureCode": "CHAIN_COSE_HEADER_MISMATCH",
       "brokenAt": 2,
-      "note": "Entry 2 has a valid signature but its signed -65537 chain claim (prevHash) disagrees with the chain: the row fields were renumbered after signing."
+      "note": "Entry 2 has a valid signature but its signed -65537 chain claim (prevHash) disagrees with the chain: the row fields were renumbered after signing.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "export/chain-header-alg-mismatch.json",
+      "kind": "export",
+      "expect": "fail",
+      "failureCode": "CHAIN_ALG_MISMATCH",
+      "brokenAt": 2,
+      "note": "Entry 2 carries a cryptographically valid ML-DSA-87 signature under a protected header claiming ES384 (-35). The header alg must equal an algorithm the resolved key can produce: it is never used for dispatch and never softened to an upgrade notice.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/signature-invalid.json",
@@ -88,7 +123,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "Entry 2 signature byte flipped; envelope still decodes and the chain claim matches, so signature verification is what fails."
+      "note": "Entry 2 signature byte flipped; envelope still decodes and the chain claim matches, so signature verification is what fails.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/signature-missing-key.json",
@@ -96,7 +134,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_SIGNATURE_MISSING_KEY",
       "brokenAt": 2,
-      "note": "Entry 2 references signingKeyId=ghost-key with no key embedded or out of band."
+      "note": "Entry 2 references signingKeyId=ghost-key with no key embedded or out of band.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/unsupported-version.json",
@@ -104,7 +145,10 @@
       "expect": "fail",
       "failureCode": "UNSUPPORTED_FORMAT",
       "brokenAt": 0,
-      "note": "exportFormatVersion 3.0. The check precedes any chain walk."
+      "note": "exportFormatVersion 3.0. The check precedes any chain walk.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/unsupported-canonicalization.json",
@@ -112,7 +156,10 @@
       "expect": "fail",
       "failureCode": "UNSUPPORTED_FORMAT",
       "brokenAt": 0,
-      "note": "canonicalization JCS (not RFC8949-CDE). The check precedes any chain walk."
+      "note": "canonicalization JCS (not RFC8949-CDE). The check precedes any chain walk.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/empty.json",
@@ -120,7 +167,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_EMPTY",
       "brokenAt": 0,
-      "note": "Zero entries: a chain with nothing to verify is never a silent pass."
+      "note": "Zero entries: a chain with nothing to verify is never a silent pass.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/valid.json",
@@ -132,13 +182,19 @@
         "keysFile": "export/keys-oob.json",
         "requireKeyId": "some-other-key"
       },
-      "note": "Clean chain, but the caller requires a key id no entry uses: a policy violation at the first entry."
+      "note": "Clean chain, but the caller requires a key id no entry uses: a policy violation at the first entry.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/key-substitution.json",
       "kind": "export",
       "expect": "pass",
-      "note": "Entry 2 re-signed with the attacker key (identical predicate, kid and row signingKeyId swapped together) and embedded in signingPublicKeys. With no options it PASSES only as unanchored: an embedded key verifies the signature and nothing admits it. Pinned on `anchoredFrom` (trustAnchors) the same fixture fails CHAIN_SIGNING_KEY_UNANCHORED, the stronger statement of what this documents; the requireSuppliedKeys vector below fails it closed on key policy."
+      "note": "Entry 2 re-signed with the attacker key (identical predicate, kid and row signingKeyId swapped together) and embedded in signingPublicKeys. With no options it PASSES only as unanchored: an embedded key verifies the signature and nothing admits it. Pinned on `anchoredFrom` (trustAnchors) the same fixture fails CHAIN_SIGNING_KEY_UNANCHORED, the stronger statement of what this documents; the requireSuppliedKeys vector below fails it closed on key policy.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/key-substitution.json",
@@ -150,7 +206,10 @@
         "keysFile": "export/keys-oob.json",
         "requireSuppliedKeys": true
       },
-      "note": "Same consistent-key-swap fixture under requireSuppliedKeys: entry 2 attacker key is embedded-only, so it fails closed. The vault key is supplied in keysFile, so entries 1 and 3 pass; the policy break surfaces at position 2."
+      "note": "Same consistent-key-swap fixture under requireSuppliedKeys: entry 2 attacker key is embedded-only, so it fails closed. The vault key is supplied in keysFile, so entries 1 and 3 pass; the policy break surfaces at position 2.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/key-substitution-kid-drift.json",
@@ -158,7 +217,10 @@
       "expect": "fail",
       "failureCode": "CHAIN_SIGNING_KEY_DRIFT",
       "brokenAt": 2,
-      "note": "Entry 2 re-signed with the attacker key but the signature-covered kid still names the vault key; the row signingKeyId field points at the attacker key. The kid binding (the Server's signing_key_drift check) fails it with no options."
+      "note": "Entry 2 re-signed with the attacker key but the signature-covered kid still names the vault key; the row signingKeyId field points at the attacker key. The kid binding (the Server's signing_key_drift check) fails it with no options.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/payload-binding-mismatch.json",
@@ -169,7 +231,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "Entry 2 readable payload rewritten while coseSign1 carries the original predicate: a binding-integrity failure, caught before any content evaluation."
+      "note": "Entry 2 readable payload rewritten while coseSign1 carries the original predicate: a binding-integrity failure, caught before any content evaluation.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/actor-attribution-mismatch.json",
@@ -180,7 +245,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "Entry 2 actorOwnerId rewritten to an owner the chain never signed, with nothing else touched: the action was re-attributed to another actor after export. Must fail even under out-of-band keys, where every signature still verifies."
+      "note": "Entry 2 actorOwnerId rewritten to an owner the chain never signed, with nothing else touched: the action was re-attributed to another actor after export. Must fail even under out-of-band keys, where every signature still verifies.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/valid-record-updated.json",
@@ -194,7 +262,10 @@
         "unsigned": 0,
         "skipped": 0
       },
-      "note": "DRAFT-stage PATCH /v1/records/{id} edit: RECORD_CREATED then RECORD_UPDATED. verify-core projects RECORD_UPDATED through the generic record-state path; this vector pins the wire shape verifies green against out-of-band keys."
+      "note": "DRAFT-stage PATCH /v1/records/{id} edit: RECORD_CREATED then RECORD_UPDATED. verify-core projects RECORD_UPDATED through the generic record-state path; this vector pins the wire shape verifies green against out-of-band keys.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/valid-lifecycle-states.json",
@@ -208,7 +279,10 @@
         "unsigned": 0,
         "skipped": 0
       },
-      "note": "POST /v1/records with autoActivate: RECORD_CREATED signs status and state, and schemaRef {publisher, type, version, manifestDigest}, the registration the criteria were validated against; then two RECORD_STATE_CHANGE entries sign previousStatus/newStatus beside previousState/newState. The DRAFT to REGISTERED hop reads CREATED to CREATED on the display pair, so only the internal pair says what moved."
+      "note": "POST /v1/records with autoActivate: RECORD_CREATED signs status and state, and schemaRef {publisher, type, version, manifestDigest}, the registration the criteria were validated against; then two RECORD_STATE_CHANGE entries sign previousStatus/newStatus beside previousState/newState. The DRAFT to REGISTERED hop reads CREATED to CREATED on the display pair, so only the internal pair says what moved.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/lifecycle-state-tampered.json",
@@ -219,7 +293,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "Entry 2 row newState rewritten from REGISTERED to ACTIVE while the display pair still reads CREATED to CREATED. The internal state is in the signed payload, so the rewrite fails the payload binding."
+      "note": "Entry 2 row newState rewritten from REGISTERED to ACTIVE while the display pair still reads CREATED to CREATED. The internal state is in the signed payload, so the rewrite fails the payload binding.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/schema-ref-tampered.json",
@@ -230,7 +307,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "Entry 1 (RECORD_CREATED) row schemaRef.version rewritten from 1 to 2. The creation entry signs schemaRef {publisher, type, version, manifestDigest}, the registration the criteria were validated against, so the rewrite fails the payload binding."
+      "note": "Entry 1 (RECORD_CREATED) row schemaRef.version rewritten from 1 to 2. The creation entry signs schemaRef {publisher, type, version, manifestDigest}, the registration the criteria were validated against, so the rewrite fails the payload binding.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/valid-cert-agent-signature.json",
@@ -245,7 +325,10 @@
         "unsigned": 0,
         "skipped": 0
       },
-      "note": "POST /v1/records authenticated by an ephemeral cert, with X-Agent-Signature over the body hash. predicate.on_behalf_of seals the OIDC identity (validated: true), the cert {id, thumbprint, expires_at} and agent_signature {alg, content_hash, signature}. keys-agent.json is the publicKeyJwk signed into that cert's EPHEMERAL_CERT_ISSUED platform entry, whose RFC 7638 thumbprint is the one sealed here; with it the agent signature re-verifies offline."
+      "note": "POST /v1/records authenticated by an ephemeral cert, with X-Agent-Signature over the body hash. predicate.on_behalf_of seals the OIDC identity (validated: true), the cert {id, thumbprint, expires_at} and agent_signature {alg, content_hash, signature}. keys-agent.json is the publicKeyJwk signed into that cert's EPHEMERAL_CERT_ISSUED platform entry, whose RFC 7638 thumbprint is the one sealed here; with it the agent signature re-verifies offline.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/agent-signature-invalid.json",
@@ -257,7 +340,10 @@
         "keysFile": "export/keys-oob.json",
         "agentKeysFile": "export/keys-agent.json"
       },
-      "note": "The sealed agent_signature has one bit flipped and the envelope is re-signed with the vault key, so the chain, the envelope signature and the payload binding all hold. With the cert key supplied, the agent signature fails to verify over the sealed content_hash."
+      "note": "The sealed agent_signature has one bit flipped and the envelope is re-signed with the vault key, so the chain, the envelope signature and the payload binding all hold. With the cert key supplied, the agent signature fails to verify over the sealed content_hash.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/agent-signature-cert-copy-tampered.json",
@@ -268,7 +354,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "The on_behalf_of copy in entry 1 payload names a different cert thumbprint than the one sealed beside the agent signature. The copy a reader sees must equal the signed predicate.on_behalf_of, so this fails with or without agent keys."
+      "note": "The on_behalf_of copy in entry 1 payload names a different cert thumbprint than the one sealed beside the agent signature. The copy a reader sees must equal the signed predicate.on_behalf_of, so this fails with or without agent keys.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/agent-signature-invalid.json",
@@ -277,7 +366,95 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "The same fixture with no agent keys: the agent-signature check is opt-in and reports skipped_no_input, so the verdict rests on the envelope alone and passes. The vector above is what the check adds."
+      "note": "The same fixture with no agent keys: the agent-signature check is opt-in and reports skipped_no_input, so the verdict rests on the envelope alone and passes. The vector above is what the check adds.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "export/agent-signature-alg-mismatch.json",
+      "kind": "export",
+      "expect": "fail",
+      "failureCode": "CHAIN_AGENT_SIGNATURE_INVALID",
+      "brokenAt": 1,
+      "options": {
+        "keysFile": "export/keys-oob.json",
+        "agentKeysFile": "export/keys-agent.json"
+      },
+      "note": "The sealed agent_signature.alg rewritten from ML-DSA-87 to ML-DSA-65 and the envelope re-signed with the vault key, so the chain, the envelope signature and the payload binding hold. The signature bytes are untouched and verify under the cert key, which is an ML-DSA-87 key, so the label that names another algorithm is what fails.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
+    },
+    {
+      "file": "export/valid-cert-agent-signature-ml-dsa-65.json",
+      "kind": "export",
+      "expect": "pass",
+      "options": {
+        "keysFile": "export/keys-oob.json",
+        "agentKeysFile": "export/keys-agent-ml-dsa-65.json"
+      },
+      "expectSignatureCoverage": {
+        "signed": 1,
+        "unsigned": 0,
+        "skipped": 0
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "ML-DSA-65"
+      ],
+      "note": "POST /v1/records authenticated by an ephemeral cert that binds an ML-DSA-65 key, with X-Agent-Signature over the body hash. predicate.on_behalf_of seals agent_signature.alg ML-DSA-65 beside the cert {id, thumbprint, expires_at}. keys-agent-ml-dsa-65.json is the publicKeyJwk signed into that cert's EPHEMERAL_CERT_ISSUED platform entry, with which the agent signature re-verifies offline. The vault key is ML-DSA-87."
+    },
+    {
+      "file": "export/agent-signature-invalid-ml-dsa-65.json",
+      "kind": "export",
+      "expect": "fail",
+      "failureCode": "CHAIN_AGENT_SIGNATURE_INVALID",
+      "brokenAt": 1,
+      "options": {
+        "keysFile": "export/keys-oob.json",
+        "agentKeysFile": "export/keys-agent-ml-dsa-65.json"
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "ML-DSA-65"
+      ],
+      "note": "The sealed ML-DSA-65 agent_signature has one bit of its first byte flipped, with its length and encoding unchanged, and the envelope is re-signed with the vault key, so the chain, the envelope signature and the payload binding all hold. With the cert key supplied, the agent signature fails to verify over the sealed content_hash."
+    },
+    {
+      "file": "export/valid-cert-agent-signature-p384.json",
+      "kind": "export",
+      "expect": "pass",
+      "options": {
+        "keysFile": "export/keys-oob.json",
+        "agentKeysFile": "export/keys-agent-p384.json"
+      },
+      "expectSignatureCoverage": {
+        "signed": 1,
+        "unsigned": 0,
+        "skipped": 0
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "ES384"
+      ],
+      "note": "POST /v1/records authenticated by an ephemeral cert that binds a P-384 key, with X-Agent-Signature over the body hash. predicate.on_behalf_of seals agent_signature.alg ES384 (a 96-byte r||s signature) beside the cert {id, thumbprint, expires_at}. keys-agent-p384.json is the publicKeyJwk signed into that cert's EPHEMERAL_CERT_ISSUED platform entry, with which the agent signature re-verifies offline. The vault key is ML-DSA-87."
+    },
+    {
+      "file": "export/agent-signature-invalid-p384.json",
+      "kind": "export",
+      "expect": "fail",
+      "failureCode": "CHAIN_AGENT_SIGNATURE_INVALID",
+      "brokenAt": 1,
+      "options": {
+        "keysFile": "export/keys-oob.json",
+        "agentKeysFile": "export/keys-agent-p384.json"
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "ES384"
+      ],
+      "note": "The sealed ES384 agent_signature has one bit of its first byte flipped, with its length and encoding unchanged, and the envelope is re-signed with the vault key, so the chain, the envelope signature and the payload binding all hold. With the cert key supplied, the agent signature fails to verify over the sealed content_hash."
     },
     {
       "file": "export/valid-delegation-bound.json",
@@ -291,7 +468,10 @@
         "unsigned": 0,
         "skipped": 0
       },
-      "note": "POST /v1/records by a cert holder with an AGLedger-On-Behalf-Of token whose act.sub is the cert identity. predicate.on_behalf_of seals the delegated subject, the act chain, validated: true and binding: bound, with the caller cert beside them."
+      "note": "POST /v1/records by a cert holder with an AGLedger-On-Behalf-Of token whose act.sub is the cert identity. predicate.on_behalf_of seals the delegated subject, the act chain, validated: true and binding: bound, with the caller cert beside them.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/delegation-binding-tampered.json",
@@ -302,7 +482,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "The on_behalf_of copy in entry 1 payload rewritten from binding: bound to unbound. The copy a reader sees must equal the signed predicate.on_behalf_of."
+      "note": "The on_behalf_of copy in entry 1 payload rewritten from binding: bound to unbound. The copy a reader sees must equal the signed predicate.on_behalf_of.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/unsigned.json",
@@ -316,7 +499,10 @@
         "unsigned": 0,
         "skipped": 3
       },
-      "note": "A Server booted without a signing key: every row has signing_key_id=NULL and an all-zero signature slot. Chain integrity holds via hash links; the signature check is skipped (no key), never folded into a cryptographically-signed verdict."
+      "note": "A Server booted without a signing key: every row has signing_key_id=NULL and an all-zero signature slot. Chain integrity holds via hash links; the signature check is skipped (no key), never folded into a cryptographically-signed verdict.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/unsigned-history-then-signed.json",
@@ -330,7 +516,10 @@
         "unsigned": 0,
         "skipped": 2
       },
-      "note": "Two unsigned entries written before the install registered its first key, then one signed entry. Unsigned history from before the earliest activatedAt, with no signed entry before it, is reduced coverage, not CHAIN_ENTRY_UNSIGNED: an unsigned entry breaks the chain only after a signed one or at or after the first activation."
+      "note": "Two unsigned entries written before the install registered its first key, then one signed entry. Unsigned history from before the earliest activatedAt, with no signed entry before it, is reduced coverage, not CHAIN_ENTRY_UNSIGNED: an unsigned entry breaks the chain only after a signed one or at or after the first activation.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/entry-unsigned-after-signed.json",
@@ -341,7 +530,10 @@
       "options": {
         "keysFile": "export/keys-oob.json"
       },
-      "note": "Entry 1 signed, entry 2 written by a process holding no key (signingKeyId null, all-zero signature), entry 3 signed again. An unsigned entry after a signed one in the same chain is the Server's signature_missing; a verifier must break at 2 and not resume at the signed entry 3."
+      "note": "Entry 1 signed, entry 2 written by a process holding no key (signingKeyId null, all-zero signature), entry 3 signed again. An unsigned entry after a signed one in the same chain is the Server's signature_missing; a verifier must break at 2 and not resume at the signed entry 3.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
       "file": "export/entry-unsigned-after-activation.json",
@@ -349,52 +541,493 @@
       "expect": "fail",
       "failureCode": "CHAIN_ENTRY_UNSIGNED",
       "brokenAt": 1,
-      "note": "Every entry unsigned, written by a process holding no key after the install began signing. No entry is signed, so only the earliest activatedAt in exportMetadata.signingKeyWindows (the whole key set, not only keys this chain uses) places it: the Server's signature_missing at the first entry."
+      "note": "Every entry unsigned, written by a process holding no key after the install began signing. No entry is signed, so only the earliest activatedAt in exportMetadata.signingKeyWindows (the whole key set, not only keys this chain uses) places it: the Server's signature_missing at the first entry.",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ]
     },
     {
-      "file": "export/valid-es256.json",
+      "file": "export/history-sealed-valid.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "pass",
+      "note": "Six entries on one chain: two signed by an Ed25519 key, two by the ES256 key that succeeded it and two by the ML-DSA-87 key that succeeded that. The ES256 key was retired by a process on the ML-DSA-87 key, which wrote a history seal and a closure that name each other, and the export carries the seal with the inclusion proof of this chain's leaf (sealed at position 5). The Ed25519 key was retired by the ES256 process, which writes no seal; the seal written after its retirement covers it. Pinned to the ML-DSA-87 key and to the Ed25519 key, because the forced closure of the ES256 key voids the edge from it back to the Ed25519 key."
+    },
+    {
+      "file": "export/history-sealed-valid-classical-pin-only.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "CHAIN_SIGNING_KEY_UNANCHORED",
+      "brokenAt": 3,
+      "note": "The document of history-sealed-valid, read from the Ed25519 pin alone. The two entries the Ed25519 key signed verify, but the forced closure that retired that key voided every statement edge out of it, and a walk from a classical pin reaches an ML-DSA-87 key only through an ML-DSA-87 signature, so neither the ES256 key nor the ML-DSA-87 key is linked to the pin. The first entry the ES256 key signed fails as unanchored."
+    },
+    {
+      "file": "export/history-before-seal.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "pass",
+      "expectVerdict": "unanchored",
+      "note": "The chain of history-sealed-valid cut after the ML-DSA-87 key began signing and before it retired the ES256 key: five entries, two signed by the Ed25519 key, two by the ES256 key and one by the ML-DSA-87 key. The ES256 key is still active and no seal or closure exists for it; the Ed25519 key is retired by a closure that no seal covers yet. Every signature verifies and the chain is valid, but the history seal report counts four entries as unsealed, naming both classical keys, and the verdict is unanchored rather than trusted. Pinned to the ML-DSA-87 key and to the Ed25519 key."
+    },
+    {
+      "file": "export/history-chain-after-seal.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "pass",
+      "note": "A chain created after the history seal was written, all entries signed by the ML-DSA-87 key. The export carries the seal with `proof: null`, because the seal has no leaf for a chain that did not exist when it was written, and no entry of this chain is held to it."
+    },
+    {
+      "file": "export/history-agent-signature-eddsa.json",
       "kind": "export",
       "expect": "pass",
       "options": {
-        "keysFile": "export/keys-oob-es256.json"
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ],
+        "agentKeysFile": "export/keys-agent-eddsa.json"
       },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expectSignatureCoverage": {
+        "signed": 2,
+        "unsigned": 0,
+        "skipped": 0
+      },
+      "note": "Two entries signed by the Ed25519 vault key. The second seals an agent_signature with alg EdDSA under a cert whose key is an Ed25519 key, which a release before 4.0.0 bound and this one no longer does. keys-agent-eddsa.json is the OKP publicKeyJwk signed into that cert's EPHEMERAL_CERT_ISSUED platform entry, with which the agent signature re-verifies offline. The key history is sealed as in history-sealed-valid."
+    },
+    {
+      "file": "export/history-agent-signature-eddsa-active-key.json",
+      "kind": "export",
+      "expect": "pass",
+      "options": {
+        "trustAnchors": [
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ],
+        "agentKeysFile": "export/keys-agent-eddsa.json"
+      },
+      "requiresAlgorithms": [
+        "Ed25519"
+      ],
+      "expectSignatureCoverage": {
+        "signed": 2,
+        "unsigned": 0,
+        "skipped": 0
+      },
+      "note": "The chain of history-agent-signature-eddsa exported while the Ed25519 key was still the only vault key, as a 3.x Server gave it: no retirement, closure or history seal exists, and the key is pinned directly. The second entry seals an agent_signature with alg EdDSA under an Ed25519 cert key, which re-verifies offline from keys-agent-eddsa.json."
+    },
+    {
+      "file": "export/history-agent-signature-eddsa-invalid.json",
+      "kind": "export",
+      "expect": "fail",
+      "failureCode": "CHAIN_AGENT_SIGNATURE_INVALID",
+      "brokenAt": 2,
+      "options": {
+        "trustAnchors": [
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ],
+        "agentKeysFile": "export/keys-agent-eddsa.json"
+      },
+      "requiresAlgorithms": [
+        "Ed25519"
+      ],
+      "note": "The sealed EdDSA agent_signature of history-agent-signature-eddsa-active-key with one bit of its first byte flipped, and the entry signed again with the Ed25519 vault key, so the chain, the envelope signature and the payload binding hold. The 64-byte signature fails to verify under the Ed25519 cert key."
+    },
+    {
+      "file": "export/history-entry-above-seal.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "HISTORY_SEAL_EXCEEDED",
+      "brokenAt": 3,
+      "note": "A chain whose two entries were signed by the Ed25519 key and sealed at position 2, with a third entry added that the Ed25519 key signed validly, linked to the tip and dated inside the key's window. The seal that covers the key holds this chain at position 2, so an entry the key signed above it was written after the retirement the seal waits out."
+    },
+    {
+      "file": "export/history-chain-missing-from-seal.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "HISTORY_SEAL_MISSING_CHAIN",
+      "brokenAt": 1,
+      "note": "The chain created after the seal, with its first entry re-signed by the Ed25519 key and dated inside that key's window. The seal that covers the key has no leaf for this chain (`proof: null`), so nothing the key signed can be on it."
+    },
+    {
+      "file": "export/history-seal-signature-tampered.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "HISTORY_SEAL_INVALID",
+      "brokenAt": 3,
+      "note": "The seal in the export with the last byte of its ML-DSA-87 signature changed. The seal decodes, names its closure and its proof reaches its root, but its signature does not verify, so the first entry the ES256 key signed, which the seal covers, fails."
+    },
+    {
+      "file": "export/history-seal-payload-tampered.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "HISTORY_SEAL_INVALID",
+      "brokenAt": 3,
+      "note": "The seal in the export with one byte of the signed Merkle root changed and the `rootHash` beside it set to the changed root, so the two agree. The signature no longer covers the payload, so the seal does not verify."
+    },
+    {
+      "file": "export/history-seal-closure-mismatch.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "HISTORY_SEAL_INVALID",
+      "brokenAt": 3,
+      "note": "The seal re-signed by the ML-DSA-87 key over a Merkle root other than the one the closure of the ES256 retirement records in its `history` member, with the `rootHash` beside it matching the new root. The signature is valid, but the closure the seal names does not name this seal, its root and its tree size back."
+    },
+    {
+      "file": "export/history-closure-stripped.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "HISTORY_SEAL_INVALID",
+      "brokenAt": 3,
+      "note": "The key statements of the export without the closure that retired the ES256 key, and the seal left in place. The seal names the digest of that closure, which the walk over the remaining statements does not count, so the seal is not bound to the retirement it was written for."
+    },
+    {
+      "file": "export/history-seal-and-closure-stripped.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590",
+          "sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87",
+        "Ed25519",
+        "ES256"
+      ],
+      "expect": "fail",
+      "failureCode": "KEY_CLOSURE_INVALID",
+      "brokenAt": 0,
+      "note": "The key statements of the export without the closure that retired the ES256 key, and without the seal that closure names. The key material still publishes the ES256 key as retired, which no statement in the document signs, so the key walk reports the retirement as unsigned."
+    },
+    {
+      "file": "export/batched-valid.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "expect": "pass",
+      "expectSignatureCoverage": {
+        "signed": 4,
+        "unsigned": 0,
+        "skipped": 0
+      },
+      "note": "A record chain of four entries written under the batched cadence: each carries the batch marker in its protected header and an empty signature. One signed head attests the first two entries and a second signed head the next two (and an entry of another chain), and each entry carries its inclusion proof. Pinned to the ML-DSA-87 vault key."
+    },
+    {
+      "file": "export/batched-pending-within-grace.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "expect": "pass",
       "expectSignatureCoverage": {
         "signed": 3,
         "unsigned": 0,
         "skipped": 0
       },
-      "requiresAlgorithms": [
-        "ES256"
-      ],
-      "note": "Clean 3-entry chain signed under ES256 (COSE -7, P1363 low-S) by a Server booted with a P-256 vault key behind AGLEDGER_ALLOW_NON_DEFAULT_SIGNING_ALG. Requires an ES256-capable verifier; one without ES256 support fails it CHAIN_UNSUPPORTED_ALGORITHM, fail-closed."
+      "note": "The batched export with the inclusion proof of its last entry removed. The entry was written less than 300 seconds before the export date, so it is waiting for its head and not unattested: the chain is valid, the entry counts as pending, and the three covered entries count as signed. The coverage counts name only signed, unsigned and skipped entries, so the pending entry appears in none of them."
     },
     {
-      "file": "export/es256-signature-invalid.json",
+      "file": "export/batched-unattested-past-grace.json",
       "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "expect": "fail",
+      "failureCode": "BATCH_UNATTESTED",
+      "brokenAt": 4,
+      "note": "The same export with the export date moved 600 seconds later. The last entry carries the batch marker and no proof and was written more than 300 seconds before the export date, so it is no longer waiting for its head and fails as unattested."
+    },
+    {
+      "file": "export/batched-leaf-mismatch.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "expect": "fail",
+      "failureCode": "BATCH_LEAF_MISMATCH",
+      "brokenAt": 1,
+      "note": "The proofs of the first two entries swapped. Each proof is well formed and names a signed head, but it reaches the head's root from the other entry's leaf and not from the leaf of the entry it sits on, so the leaf the proof binds carries a different entry than the one the chain holds."
+    },
+    {
+      "file": "export/batched-head-signature-tampered.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "expect": "fail",
+      "failureCode": "BATCH_HEAD_INVALID",
+      "brokenAt": 1,
+      "note": "The head that attests the first two entries with the last byte of its ML-DSA-87 signature changed. The head does not verify, so the first entry it covers fails."
+    },
+    {
+      "file": "export/batched-head-payload-tampered.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "expect": "fail",
+      "failureCode": "BATCH_HEAD_INVALID",
+      "brokenAt": 1,
+      "note": "The head that attests the first two entries with one byte of its signed Merkle root changed. The signature no longer covers the payload, so the head does not verify and the first entry it covers fails."
+    },
+    {
+      "file": "export/batched-head-untrusted-key.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "expect": "fail",
+      "failureCode": "BATCH_HEAD_INVALID",
+      "brokenAt": 1,
+      "note": "The head that attests the first two entries signed again over the same payload by another ML-DSA-87 key, which the export lists under its own key id and public key. The signature verifies under that key, but no key statement links it to the pin, so the head is not trusted and the first entry it covers fails."
+    },
+    {
+      "file": "export/es384-valid.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:8d262497bd9831f777cf71f729a9baa329c13a2c370b36d1585cecf2c4fac60e"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "expect": "pass",
+      "expectSignatureCoverage": {
+        "signed": 3,
+        "unsigned": 0,
+        "skipped": 0
+      },
+      "note": "A clean three-entry record chain signed under ES384 (COSE -35, a 96-byte r||s signature) by a Server whose only vault key is ES384. Pinned to that key."
+    },
+    {
+      "file": "export/es384-signature-invalid.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:8d262497bd9831f777cf71f729a9baa329c13a2c370b36d1585cecf2c4fac60e"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ES384"
+      ],
       "expect": "fail",
       "failureCode": "CHAIN_SIGNATURE_INVALID",
       "brokenAt": 2,
-      "options": {
-        "keysFile": "export/keys-oob-es256.json"
-      },
-      "requiresAlgorithms": [
-        "ES256"
-      ],
-      "note": "ES256 entry 2 signature byte flipped; the envelope still decodes and the chain claim matches, so ES256 signature verification is what fails."
+      "note": "One byte inside the ES384 signature of entry 2 flipped, so the signature is still 96 bytes and the flip lies in r or s. The envelope still decodes and the chain claim matches, so signature verification is what fails."
     },
     {
-      "file": "export/es256-header-alg-mismatch.json",
+      "file": "export/es384-header-alg-mismatch.json",
       "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:8d262497bd9831f777cf71f729a9baa329c13a2c370b36d1585cecf2c4fac60e"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ES384"
+      ],
       "expect": "fail",
       "failureCode": "CHAIN_ALG_MISMATCH",
       "brokenAt": 2,
+      "note": "Entry 2 carries a cryptographically valid ES384 signature under a protected header claiming ML-DSA-87 (-50). The header alg must equal an algorithm the resolved key can produce: it is never used for dispatch and never softened to an upgrade notice."
+    },
+    {
+      "file": "export/ml-dsa-65-valid.json",
+      "kind": "export",
       "options": {
-        "keysFile": "export/keys-oob-es256.json"
+        "trustAnchors": [
+          "sha256:4e94469ca8b063bf89b6894d3c6bebe7668f1afc6630ea32ee184bee4dbfe03c"
+        ]
       },
       "requiresAlgorithms": [
-        "ES256"
+        "ML-DSA-65"
       ],
-      "note": "ES256 entry 2 carries a cryptographically valid ES256 signature under a protected header claiming EdDSA (-8). The header alg must be asserted EQUAL to the resolved key algorithm, never used for dispatch and never softened to an upgrade notice."
+      "expect": "pass",
+      "expectSignatureCoverage": {
+        "signed": 3,
+        "unsigned": 0,
+        "skipped": 0
+      },
+      "note": "A clean three-entry record chain signed under ML-DSA-65 (COSE -49) by a Server whose only vault key is ML-DSA-65. Pinned to that key."
+    },
+    {
+      "file": "export/ml-dsa-65-signature-invalid.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:4e94469ca8b063bf89b6894d3c6bebe7668f1afc6630ea32ee184bee4dbfe03c"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-65"
+      ],
+      "expect": "fail",
+      "failureCode": "CHAIN_SIGNATURE_INVALID",
+      "brokenAt": 2,
+      "note": "One byte inside the ML-DSA-65 signature of entry 2 flipped. The envelope still decodes and the chain claim matches, so signature verification is what fails."
+    },
+    {
+      "file": "export/ml-dsa-65-header-alg-mismatch.json",
+      "kind": "export",
+      "options": {
+        "trustAnchors": [
+          "sha256:4e94469ca8b063bf89b6894d3c6bebe7668f1afc6630ea32ee184bee4dbfe03c"
+        ]
+      },
+      "requiresAlgorithms": [
+        "ML-DSA-65"
+      ],
+      "expect": "fail",
+      "failureCode": "CHAIN_ALG_MISMATCH",
+      "brokenAt": 2,
+      "note": "Entry 2 carries a cryptographically valid ML-DSA-65 signature under a protected header claiming ML-DSA-87 (-50). The header alg must equal an algorithm the resolved key can produce: it is never used for dispatch and never softened to an upgrade notice."
     }
   ]
 }

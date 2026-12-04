@@ -1,148 +1,157 @@
-# AGLedger verifier conformance corpus: contract
+# AGLedger verifier conformance corpus
 
-This directory is the **anti-drift seam** for AGLedger's offline verifiers. It
-holds known-good and known-tampered fixtures that ARE real Server output, each
-paired with an expected verdict + canonical failure code. Every verifier surface
-(TS `@agledger/verify-core`, the `@agledger/verify` dump verifier, and the
-independent Python `agledger.verify`) runs this corpus in CI. A change to the
-Server wire format bumps the corpus; the verifiers update in lockstep.
+This directory holds known-good and known-tampered fixtures that are real AGLedger Server output,
+each paired with the verdict a verifier must reach. Every verifier runs it. The Server's
+conformance generator writes all of it, this file included: do not edit a fixture or a manifest by
+hand. Each manifest's `provenance` names the Server release that produced it.
 
-**The AGLedger Server owns generation.** The fixtures are produced by the
-Server's conformance generator from real Server output: byte-faithful
-`/audit-export` JSON and vault-dump NDJSON, with controlled tamper transforms
-applied to produce one fixture per failure code. The corpus is regenerated on a
-wire-format change, and each manifest's `provenance` block records the Server
-version that produced it. Do NOT hand-edit fixtures; regenerate.
-
-Fixtures MUST mirror the real export and dump shape exactly, never a bilingual
-superset (for example carrying both `position` and `chainPosition`). A superset
-masks field-name drift.
+Fixtures carry the exact shape the Server serves. Signatures under ML-DSA keys are randomized, so
+two generations of the corpus differ in bytes and a runner compares verdicts, never bytes.
 
 ## Layout
 
 ```
-testdata/conformance/
-  SPEC.md                 (this file)
-  export/                 export-kind fixtures (one /audit-export JSON each)
-    *.json
-    keys-oob.json         out-of-band key map {keyId: spkiBase64}
-    keys-attacker.json    attacker-controlled key map
-  dump/                   dump-kind fixtures (one 5-file NDJSON dir each)
-    <name>/audit_vault.ndjson, vault_checkpoints.ndjson, ...
-  manifest-export.json    export vectors
-  manifest-dump.json      dump vectors
+SPEC.md                    this file
+manifest-export.json       export vectors
+manifest-dump.json         dump vectors
+manifest-federation.json   federation vectors
+export/<name>.json         one audit export document (GET /v1/records/{id}/audit-export)
+export/keys-*.json         key maps a vector's options name
+dump/<name>/*.ndjson       one vault dump directory (vault-dump.sh)
+federation/<name>.json     one federation document (see below)
 ```
 
-Two manifests (by input kind) because export vectors are verified by
-`verifyAuditExport` and dump vectors by the dump verifier: different
-entrypoints. Together they are one corpus.
+## Manifest
 
-## Manifest schema (both files share it)
+The three manifests share one shape.
 
 ```jsonc
 {
   "description": "...",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "<ISO-8601>",
+  "generatedAt": "<RFC 3339>",
+  "provenance": { "producedBy": "...", "serverVersion": "...", "formatVersion": "2.0" },
   "vectors": [
     {
-      "file": "export/valid.json",        // export: a JSON file; dump: a directory
-      "kind": "export",                    // "export" | "dump"
-      "expect": "pass",                    // "pass" | "fail"
-      "failureCode": "CHAIN_HASH_MISMATCH",// REQUIRED iff expect=="fail"; a canonical FailureCode
-      "brokenAt": 2,                        // optional (export): expected first-failing position
-      "options": {                          // optional verify options for this vector
-        "keysFile": "export/keys-oob.json", // out-of-band publicKeys to load
-        "requireKeyId": "vault-key-1",
+      "file": "export/valid.json",          // export, federation: a JSON file; dump: a directory
+      "kind": "export",                      // "export" | "dump" | "federation"
+      "expect": "pass",                      // "pass" | "fail"
+      "failureCode": "CHAIN_HASH_MISMATCH",  // present exactly when expect is "fail"
+      "brokenAt": 2,                         // optional, export: the first failing chain position
+      "expectVerdict": "unanchored",         // optional: the verdict to compare (see below)
+      "requiresAlgorithms": ["ML-DSA-87"],   // every vector: the signature algorithms it needs
+      "options": {                           // optional: what the verifier is given
+        "keysFile": "export/keys-oob.json",
+        "requireKeyId": "<key id>",
         "requireSuppliedKeys": true,
-        "trustAnchors": ["sha256:<64 hex>"] // pinned anchors for the walk
+        "trustAnchors": ["sha256:<64 hex>"]
       },
-      "expectSignatureCoverage": { "signed": 0, "unsigned": 3, "skipped": 0 }, // optional assertion
-      "note": "human description of what is tampered and why it must fail"
+      "expectSignatureCoverage": { "signed": 3, "unsigned": 0, "skipped": 0 },  // optional
+      "note": "what the vector holds and why it reads as it does"
     }
   ]
 }
 ```
 
-A runner: load each vector of the kind it supports, run the verifier with
-`options`, then assert `expect` and, on fail, that `brokenAt.code ===
-failureCode` (and `brokenAt.position === brokenAt` when given), plus any
-`expectSignatureCoverage`. A runner MUST fail loudly if a `pass` vector fails or
-a `fail` vector passes or returns the wrong code. That is the whole point.
+## What a runner does
 
-## Canonical FailureCode taxonomy
+1. Skip a vector whose `requiresAlgorithms` names an algorithm the host cannot compute. Skip
+   nothing else. The names are `ML-DSA-87`, `ML-DSA-65`, `ES384`, `Ed25519`, `ES256`.
+2. Run the verifier for the vector's kind over `file`, with `options`.
+3. `expect: "pass"`: the verifier reports no failure. `expect: "fail"`: its first failure carries
+   `failureCode`, at chain position `brokenAt` when the vector gives one.
+4. `expectVerdict`, when present, equals the verdict the verifier reports. When absent, a pass
+   given `trustAnchors` reads `trusted`. It is present on a pass that is not a clean trusted
+   reading: entries under a key of an older algorithm that no history seal covers yet, or an
+   entry of the batched cadence still inside its grace.
+5. `expectSignatureCoverage`, when present, equals the counts the verifier reports.
 
-Defined in `src/failures.ts`. SCREAMING_SNAKE, namespaced:
+A runner fails loudly when a pass vector fails, a fail vector passes, or a fail vector fails with
+another code. A failure code is the verifier's own name for the condition.
 
-- input/format: `UNSUPPORTED_FORMAT`, `CHAIN_EMPTY`
-- per-record chain: `CHAIN_POSITION_GAP`, `CHAIN_GENESIS_INVALID`,
-  `CHAIN_LINK_BROKEN`, `CHAIN_HASH_MISMATCH`, `CHAIN_MALFORMED_ENTRY`,
-  `CHAIN_COSE_DECODE_FAILED`, `CHAIN_COSE_HEADER_MISMATCH`,
-  `CHAIN_PAYLOAD_BINDING_MISMATCH`, `CHAIN_OIDC_ACTOR_MISMATCH`,
-  `CHAIN_SIGNATURE_INVALID`, `CHAIN_SIGNATURE_MISSING_KEY`,
-  `CHAIN_KEY_POLICY_VIOLATION`, `CHAIN_KEY_EXPIRED`, `CHAIN_KEY_NOT_YET_ACTIVE`,
-  `CHAIN_ENTRY_UNSIGNED`, `CHAIN_SIGNING_KEY_UNANCHORED`
-- checkpoints: `CHECKPOINT_ROW_MISSING`, `CHECKPOINT_HASH_MISMATCH`,
-  `CHECKPOINT_SIGNATURE_INVALID`, `CHECKPOINT_UNSIGNED`, `CHECKPOINT_KEY_UNANCHORED`
-- org_admin_reads: `TENANT_READ_LEAF_HASH_MISMATCH`,
-  `TENANT_READ_LEAF_INDEX_GAP`, `TENANT_READ_SIGNATURE_INVALID`,
-  `TENANT_CHECKPOINT_LEAF_COUNT_MISMATCH`, `TENANT_CHECKPOINT_ROOT_MISMATCH`,
-  `TENANT_CHECKPOINT_SIGNATURE_INVALID`, `TENANT_CHECKPOINT_FORK`,
-  `TENANT_READ_LEAF_UNSIGNED`, `TENANT_READ_KEY_UNANCHORED`,
-  `TENANT_CHECKPOINT_UNSIGNED`, `TENANT_CHECKPOINT_KEY_UNANCHORED`
-- key registry: `KEY_STATEMENT_INVALID`, `KEY_CLOSURE_INVALID`, `CHAIN_KEY_WINDOW_DRIFT`
+## Federation documents
 
-## verify-core public API (consumed by every TS surface)
+A federation vector is one JSON document with a `subject`.
 
-```ts
-import { verifyAuditExport, verifyChain, buildKeyRegistry, computeKeyTrust, applyKeyTrust,
-         type VerificationKey, type NormalizedEntry, type FailureCode } from '@agledger/verify-core';
+**`subject: "wire"`**: a peer's signed message as the receiving Server sealed it inside its own
+chain entry.
 
-// export path:
-const r = verifyAuditExport(exportJson, { publicKeys?, requireKeyId?, requireSuppliedKeys?,
-                                          trustAnchors?, distrustedKeys?, agentKeys? });
-// r: { valid, totalEntries, verifiedEntries, brokenAt?{position,code,detail}, entries[], recordId,
-//      signatureCoverage{signed,unsigned,skipped,total},
-//      optionalChecks{payload_binding,oidc_actor,actor_attribution,key_temporal,agent_signature,key_anchoring},
-//      keyProvenance{supplied,embedded}, keyTrust{status,anchors,findings,...} }
-
-// dump path builds NormalizedEntry[] WITH binding/oidcActor/createdAt + keys with
-// activatedAt/retiredAt windows, walks vault_key_statements.ndjson with
-// computeKeyTrust + applyKeyTrust when anchors are given, then calls
-// verifyChain(entries, keyRegistry, opts) per chain.
+```jsonc
+{
+  "subject": "wire",
+  "entryType": "FEDERATION_STATE_SYNC",   // or FEDERATION_SIGNAL_RECEIVED, FEDERATION_CO_SIGN_RESPONDED
+  "recordId": "<uuid>",                   // the entry's record on the receiver
+  "payload": { "...": "...", "wire": { /* the sealed message */ } },   // the entry's payload, verbatim
+  "keys": [ { "hubId": "<sender hub id>", "publicKey": "<base64 SPKI>", "history": { /* optional key history document */ } } ]
+}
 ```
 
-The manifest's `options.requireSuppliedKeys` and `options.trustAnchors` map to
-the options of the same name.
+`payload.wire` holds `scheme`, `senderHubId`, `senderPublicKey`, `recipientHubId`, `method`,
+`path`, `bodyHash`, `timestamp`, `nonce`, `signature` and `body`. The check:
 
-`NormalizedEntry` optional fields drive the input-gated checks:
-`binding{recordId,entryType,payload}` -> CHAIN_PAYLOAD_BINDING_MISMATCH;
-`oidcActor{iss,sub,synthesized}` -> CHAIN_OIDC_ACTOR_MISMATCH;
-`createdAt` + key `activatedAt/retiredAt` -> CHAIN_KEY_EXPIRED or
-CHAIN_KEY_NOT_YET_ACTIVE (entry written before the key's own activation).
-A key `trust` set by `applyKeyTrust` -> CHAIN_SIGNING_KEY_UNANCHORED.
-Absent inputs => the check reports `skipped_no_input` (never a silent pass).
+- `bodyHash` is the SHA-256, lowercase hex, of the RFC 8785 form of `body`;
+- the sign input is `<scheme>:<recipientHubId>:<method>:<path>:<bodyHash>:<timestamp>:<nonce>`;
+- `signature` verifies over its UTF-8 bytes under the sender's key from `keys`, whose algorithm is
+  read from the key: ML-DSA-87 or ES384 as base64url without padding at the algorithm's exact
+  length (ES384 as `r||s` with low S), or Ed25519 as 128 hex characters on a message a Server
+  before 4.0.0 sealed;
+- the entry's own fields equal the fields of `body` they were projected from: on
+  `FEDERATION_STATE_SYNC` the `state` (a dispute leg, `kind: "dispute"`, carries `disputeId` and
+  `action` instead), on `FEDERATION_SIGNAL_RECEIVED` the `recommendation`, on
+  `FEDERATION_CO_SIGN_RESPONDED` the `recommendation` and the `state`; and the record the body
+  names is the entry's `recordId`, or the `recordId` of the entry's `origin` when it carries one.
 
-## Required vectors (minimum)
+A pass with an empty `keys` list checks everything but the signature. A failure carries
+`CHAIN_FEDERATION_WIRE_INVALID`. The sealed `senderPublicKey` must be the key `keys` supplies for
+the hub (or, with a `history`, a key the history links to it); a message under another key fails.
+The signature has one accepted spelling: padded base64url, the standard base64 alphabet, and an
+ES384 signature with high S are each refused although they carry the same bytes.
 
-**Export** (`manifest-export.json`): valid (multi-entry, signed); plus a matched
-`fail` per code: `CHAIN_POSITION_GAP`, `CHAIN_GENESIS_INVALID`,
-`CHAIN_LINK_BROKEN`, `CHAIN_HASH_MISMATCH`, `CHAIN_MALFORMED_ENTRY`,
-`CHAIN_COSE_DECODE_FAILED`, `CHAIN_COSE_HEADER_MISMATCH` (valid signature but the
-signed -65537 chain claim disagrees with the row columns), `CHAIN_SIGNATURE_INVALID`,
-`CHAIN_SIGNATURE_MISSING_KEY`, `UNSUPPORTED_FORMAT` (one version vector + one
-canonicalization vector), `CHAIN_EMPTY`. Plus policy/compound: a valid chain that
-`fail`s `CHAIN_KEY_POLICY_VIOLATION` under `requireKeyId`; a key-substitution
-fixture (tampered entry re-signed with the attacker key, attacker key present in
-embedded set) that PASSES with no options (documents the embedded-key trust
-assumption) and FAILs `CHAIN_KEY_POLICY_VIOLATION` under `requireSuppliedKeys`;
-an unsigned chain (all-zero 64-byte sig) that PASSES with
-`expectSignatureCoverage {signed:0, unsigned:N}` (proves unsigned is reported as
-hash-chain-only, never as cryptographically signed).
+**`subject: "key-history"`**: a Server's federation key history as it serves it at
+`/.well-known/agledger-federation-keys.json`, read from a pinned key.
 
-**Dump** (`manifest-dump.json`): valid; `CHAIN_EMPTY` (an empty or truncated vault,
-which fails closed); `CHECKPOINT_ROW_MISSING`; `CHECKPOINT_HASH_MISMATCH`;
-`CHAIN_PAYLOAD_BINDING_MISMATCH`; `CHAIN_OIDC_ACTOR_MISMATCH`; `CHAIN_KEY_EXPIRED`
-(an entry signed outside the key's activated..retired window, which
-fails closed after retirement); `TENANT_CHECKPOINT_ROOT_MISMATCH`; `TENANT_CHECKPOINT_FORK`.
+```jsonc
+{
+  "subject": "key-history",
+  "keys": [ { "hubId": "<hub id>", "publicKey": "<base64 SPKI, the pin>", "history": { /* the served document */ } } ],
+  "expectKeys": [ { "publicKey": "<base64 SPKI>", "activatedAt": "<instant or null>", "retiredAt": "<instant or null>" } ]
+}
+```
+
+Each statement's `payload` is RFC 8785 JSON; its signatures cover
+`agledger.federation.key-statement.v1:<payload>`. A succession is signed by the new key and by its
+predecessor, a genesis by the new key alone. A statement signature uses the spelling of its
+signer's algorithm: base64url for ML-DSA-87 and ES384, and 128 hex characters for the Ed25519 key a
+Server before 4.0.0 held, which signs only its own genesis and the succession that hands over to
+its successor. A statement that does not verify takes no part in the walk. On a pass the keys
+trusted for the hub are exactly `expectKeys`, newest first, with those windows (`activatedAt` is
+null on a first key, `retiredAt` on the newest key). A key a verified succession reaches from the
+pin is trusted, so a pin on the older key of a succession trusts the newer key as well, and a key
+that rests only on a statement that does not verify is not trusted. A failure carries
+`FEDERATION_KEY_HISTORY_INVALID`: the pin is not a key the history admits, or the statement that
+admits it does not verify.
+
+**`subject: "ack"`** and **`subject: "co-sign"`**: a signature a Server returns to its peer.
+
+```jsonc
+{ "subject": "ack", "kind": "ack", "recordId": "<uuid>", "value": "FULFILLED", "serverTimestamp": "<instant>",
+  "serverSignature": "<signature>", "signerPublicKey": "<base64 SPKI>" }
+
+{ "subject": "co-sign", "claim": { /* the co-sign claim */ }, "counterSignature": "<signature>",
+  "signerPublicKey": "<base64 SPKI>" }
+```
+
+An ack's signature covers `agledger.federation.ack.v1:<kind>:<recordId>:<value>:<serverTimestamp>`,
+with `kind` one of `ack` (a state transition, `value` the state), `signal` (`value` the
+recommendation) or `dispute` (`value` the action), and `recordId` the id the peer sent. A
+counter-signature covers `agledger.federation.co-sign.v1:` followed by the RFC 8785 form of
+`claim`. The claim holds exactly `recordId`, `outcome` (`accept`, `reject` or null), `recommendation`,
+`outcomeHash`, `state`, `performerHubId` and `validUntil`; the request's `idempotencyKey` and
+`schemaRef` are not part of it. Both use the signature spelling given for a wire message, under
+the signing Server's ML-DSA-87 or ES384 federation key. A failure carries
+`FEDERATION_SIGNATURE_INVALID`.
+
+Each signature covers its own domain prefix, so a signature made for one domain does not verify as
+another: a transport signature (`agledger.federation.v2:`) presented as a counter-signature, or an
+ack signature presented under another `kind`, fails.

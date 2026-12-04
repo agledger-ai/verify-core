@@ -280,6 +280,21 @@ function verifyKeyStatement(stmt: FederationKeyHistoryStatement, hubId: string):
 }
 
 /**
+ * A federation key history that does not hold for the keys pinned beside it:
+ * the pin is not a key the history admits, the statement that admits it does
+ * not verify, or the document is another hub's or another domain's. A
+ * `TypeError`, as every refused `federationKeys` input is, carrying the
+ * canonical `code`.
+ */
+export class FederationKeyHistoryError extends TypeError {
+  readonly code = 'FEDERATION_KEY_HISTORY_INVALID' as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'FederationKeyHistoryError';
+  }
+}
+
+/**
  * The keys a pin and the histories given for its hub trust: the pin, and
  * every key a chain of successions links to it, each succession counted only
  * when it is the statement admitting its subject (the first in write order),
@@ -292,22 +307,24 @@ function trustedKeysFromHistory(
   histories: ReadonlyArray<{ doc: FederationKeyHistoryDocument; label: string }>,
 ): FederationTrustedKey[] {
   const statements: StatementPayload[] = [];
+  const dropped: string[] = [];
   const seenIds = new Set<string>();
   for (const { doc, label } of histories) {
-    if (!isRecord(doc) || !Array.isArray(doc.statements)) throw new TypeError(`${label} is not a federation key-history document (no statements array).`);
-    if (doc.hubId !== hubId) throw new TypeError(`${label} is the key history of hub ${JSON.stringify(doc.hubId)}, not ${hubId}.`);
+    if (!isRecord(doc) || !Array.isArray(doc.statements)) throw new FederationKeyHistoryError(`${label} is not a federation key-history document (no statements array).`);
+    if (doc.hubId !== hubId) throw new FederationKeyHistoryError(`${label} is the key history of hub ${JSON.stringify(doc.hubId)}, not ${hubId}.`);
     if (doc.statementDomain !== FEDERATION_KEY_STATEMENT_DOMAIN) {
-      throw new TypeError(`${label} signs under ${JSON.stringify(doc.statementDomain)}, not ${FEDERATION_KEY_STATEMENT_DOMAIN}.`);
+      throw new FederationKeyHistoryError(`${label} signs under ${JSON.stringify(doc.statementDomain)}, not ${FEDERATION_KEY_STATEMENT_DOMAIN}.`);
     }
     doc.statements.forEach((stmt: FederationKeyHistoryStatement, j) => {
       const id = isRecord(stmt) && typeof stmt.id === 'string' ? stmt.id : `#${j}`;
       if (seenIds.has(id)) return;
       seenIds.add(id);
+      // A statement that does not verify takes no part in the walk, as on the
+      // Server: a row is not trust, and a statement the pinned key does not
+      // rest on cannot take the pin's own history down.
       const verified = verifyKeyStatement(stmt, hubId);
-      if (typeof verified === 'string') {
-        throw new TypeError(`${label}.statements[${j}] (${id}) does not hold: ${verified}. A served history lists only statements that verify, so this document was altered.`);
-      }
-      statements.push(verified);
+      if (typeof verified === 'string') dropped.push(`${label}.statements[${j}] (${id}): ${verified}`);
+      else statements.push(verified);
     });
   }
 
@@ -337,7 +354,8 @@ function trustedKeysFromHistory(
   const listed = pins.filter((p) => publicKeyOf.has(spkiSha256(p.spki)));
   if (listed.length === 0) {
     const named = pins.map((p) => `${p.label} (${spkiSha256(p.spki).slice(0, 16)})`).join(', ');
-    throw new TypeError(`${histories.map((h) => h.label).join(', ')}: no key pinned for hub ${hubId} appears in the key history given for it (${named}), so the history is not linked to anything you hold. Pin a key the history lists: its current key, or one you held before the change.`);
+    const unverified = dropped.length > 0 ? ` ${dropped.length} statement(s) do not verify and take no part: ${dropped.join('; ')}.` : '';
+    throw new FederationKeyHistoryError(`${histories.map((h) => h.label).join(', ')}: no key pinned for hub ${hubId} is a key the history given for it admits (${named}), so the history is not linked to anything you hold. Pin a key the history lists: its current key, or one you held before the change.${unverified}`);
   }
   const trusted = new Set<string>();
   const standalone = new Set<string>();
@@ -355,17 +373,20 @@ function trustedKeysFromHistory(
       queue.push(...(links.get(k) ?? []));
     }
   }
+  // Newest first, whichever key the walk started from: a first key (no signed
+  // activation) is the oldest.
+  const linked = [...trusted].flatMap((digest) => {
+    const publicKey = publicKeyOf.get(digest);
+    // Every trusted digest was reached through publicKeyOf, so none is skipped.
+    if (publicKey === undefined) return [];
+    return [{
+      publicKey,
+      activatedAt: admission.get(digest)?.subject.activatedAt ?? null,
+      retiredAt: retiredAt.get(digest) ?? null,
+    }];
+  }).sort((x, y) => (x.activatedAt === y.activatedAt ? 0 : x.activatedAt === null ? 1 : y.activatedAt === null ? -1 : x.activatedAt < y.activatedAt ? 1 : -1));
   return [
-    ...[...trusted].flatMap((digest) => {
-      const publicKey = publicKeyOf.get(digest);
-      // Every trusted digest was reached through publicKeyOf, so none is skipped.
-      if (publicKey === undefined) return [];
-      return [{
-        publicKey,
-        activatedAt: admission.get(digest)?.subject.activatedAt ?? null,
-        retiredAt: retiredAt.get(digest) ?? null,
-      }];
-    }),
+    ...linked,
     ...[...standalone].map((publicKey) => ({ publicKey, activatedAt: null, retiredAt: null })),
   ];
 }
@@ -373,10 +394,12 @@ function trustedKeysFromHistory(
 /**
  * Build the registry from `{ [hubId]: publicKey }` or
  * `[{ hubId, publicKey, history? }]`. Throws `TypeError` naming the entry on
- * any key that is not a federation key, and on a history
- * that is another hub's, carries a statement that does not verify, or lists
- * none of the keys pinned for its hub, so a bad input is refused before any verification
- * runs rather than reported as a signature failure.
+ * any key that is not a federation key, and `FederationKeyHistoryError` (code
+ * `FEDERATION_KEY_HISTORY_INVALID`) on a history that is another hub's or
+ * admits none of the keys pinned for its hub, so a bad input is refused
+ * before any verification runs rather than reported as a signature failure.
+ * A statement that does not verify takes no part: the keys it alone would
+ * link are not trusted.
  */
 export function buildFederationKeyRegistry(
   input: Readonly<Record<string, string>> | ReadonlyArray<FederationKeyEntry>,
@@ -677,4 +700,93 @@ export function checkFederationWire(
     return { outcome: 'invalid', detail: `Sealed signature from ${wire.senderHubId} does not verify under that hub's federation key over the sign-input the entry seals.` };
   }
   return { outcome: 'ok', signatureChecked: true, afterRetirement };
+}
+
+// --- Signatures a Server returns to its peer ---
+
+/** Domain an acknowledgement signature covers. */
+export const FEDERATION_ACK_DOMAIN = 'agledger.federation.ack.v1';
+/** Domain a co-sign counter-signature covers. */
+export const FEDERATION_CO_SIGN_DOMAIN = 'agledger.federation.co-sign.v1';
+
+/** What an acknowledgement acknowledges: a state transition, a signal or a dispute leg. */
+export const FEDERATION_ACK_KINDS = ['ack', 'signal', 'dispute'] as const;
+
+/** The members of a co-sign claim, exactly. */
+export const FEDERATION_CO_SIGN_CLAIM_FIELDS = ['recordId', 'outcome', 'recommendation', 'outcomeHash', 'state', 'performerHubId', 'validUntil'] as const;
+
+/** A receiving Server's acknowledgement, with the key it is checked under. */
+export interface FederationAckInput {
+  /** `ack` (a state transition, `value` the state), `signal` (`value` the recommendation) or `dispute` (`value` the action). */
+  kind: string;
+  /** The record id the peer sent. */
+  recordId: string;
+  value: string;
+  serverTimestamp: string;
+  serverSignature: string;
+  /** The signing Server's federation key, base64 SPKI DER (ML-DSA-87 or ES384). */
+  signerPublicKey: string;
+}
+
+/** A counterparty Server's counter-signature over a co-sign claim. */
+export interface FederationCoSignInput {
+  /** Exactly the fields in {@link FEDERATION_CO_SIGN_CLAIM_FIELDS}. */
+  claim: Record<string, unknown>;
+  counterSignature: string;
+  signerPublicKey: string;
+}
+
+export type FederationSignatureOutcome =
+  | { state: 'ok' }
+  | { state: 'invalid'; code: 'FEDERATION_SIGNATURE_INVALID'; detail: string }
+  /** This host cannot compute the key's algorithm. Nothing was verified. */
+  | { state: 'unsupported'; detail: string };
+
+function checkPeerSignature(what: string, signerPublicKey: unknown, signature: unknown, signInput: string): FederationSignatureOutcome {
+  const invalid = (detail: string): FederationSignatureOutcome => ({ state: 'invalid', code: 'FEDERATION_SIGNATURE_INVALID', detail });
+  const spki = typeof signerPublicKey === 'string' ? normalizeFederationKey(signerPublicKey) : null;
+  const alg = spki === null ? null : federationKeyAlgorithm(spki);
+  if (spki === null || alg === null || alg.name === 'Ed25519') {
+    return invalid(`${what} names a signer key that is not an ML-DSA-87 or ES384 federation key (base64 SPKI DER).`);
+  }
+  if (!runtimeCanCompute(alg)) return { state: 'unsupported', detail: `${what} cannot be checked: ${cannotCompute(alg)}.` };
+  const bytes = typeof signature === 'string' ? federationSignatureBytes(alg, signature) : null;
+  if (bytes === null) return invalid(`${what} is not a signature in the form of its ${alg.name} key: ${signatureSpelling(alg)}.`);
+  if (!verifySignatureBytes(spki, Buffer.from(signInput, 'utf8'), bytes)) return invalid(`${what} does not verify under the signer's ${alg.name} key.`);
+  return { state: 'ok' };
+}
+
+/**
+ * Verify the acknowledgement a receiving Server returned for a federated
+ * transition, signal or dispute leg (`serverSignature`). It covers
+ * `agledger.federation.ack.v1:<kind>:<recordId>:<value>:<serverTimestamp>`,
+ * so an acknowledgement made for one kind does not verify as another.
+ */
+export function verifyFederationAck(ack: FederationAckInput): FederationSignatureOutcome {
+  const invalid = (detail: string): FederationSignatureOutcome => ({ state: 'invalid', code: 'FEDERATION_SIGNATURE_INVALID', detail });
+  if (!isRecord(ack)) return invalid('The acknowledgement is not an object.');
+  const { kind, recordId, value, serverTimestamp } = ack;
+  if (typeof kind !== 'string' || !(FEDERATION_ACK_KINDS as readonly string[]).includes(kind)) {
+    return invalid(`The acknowledgement's kind is ${JSON.stringify(kind)}, not one of ${FEDERATION_ACK_KINDS.join(', ')}.`);
+  }
+  if (typeof recordId !== 'string' || typeof value !== 'string' || typeof serverTimestamp !== 'string') {
+    return invalid('The acknowledgement carries no recordId, value or serverTimestamp string.');
+  }
+  return checkPeerSignature('The acknowledgement signature', ack.signerPublicKey, ack.serverSignature, `${FEDERATION_ACK_DOMAIN}:${kind}:${recordId}:${value}:${serverTimestamp}`);
+}
+
+/**
+ * Verify a co-sign counter-signature: the counterparty Server's signature
+ * over `agledger.federation.co-sign.v1:` and the RFC 8785 form of the claim.
+ * The claim holds exactly the fields in {@link FEDERATION_CO_SIGN_CLAIM_FIELDS}.
+ */
+export function verifyFederationCoSign(input: FederationCoSignInput): FederationSignatureOutcome {
+  const invalid = (detail: string): FederationSignatureOutcome => ({ state: 'invalid', code: 'FEDERATION_SIGNATURE_INVALID', detail });
+  if (!isRecord(input) || !isRecord(input.claim)) return invalid('The co-sign input carries no claim object.');
+  const keys = Object.keys(input.claim);
+  const fields: readonly string[] = FEDERATION_CO_SIGN_CLAIM_FIELDS;
+  if (keys.length !== fields.length || !fields.every((f) => f in input.claim)) {
+    return invalid(`The co-sign claim holds ${keys.sort().join(', ') || 'no fields'}; it holds exactly ${[...fields].sort().join(', ')}.`);
+  }
+  return checkPeerSignature('The counter-signature', input.signerPublicKey, input.counterSignature, `${FEDERATION_CO_SIGN_DOMAIN}:${canonicalizeJson(input.claim)}`);
 }

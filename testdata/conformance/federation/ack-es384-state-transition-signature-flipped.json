@@ -1,0 +1,9 @@
+{
+  "subject": "ack",
+  "kind": "ack",
+  "recordId": "0215de61-b368-4c0c-a399-e2c95af307f9",
+  "value": "FULFILLED",
+  "serverTimestamp": "2026-12-04T05:20:14.500Z",
+  "serverSignature": "-13oVtSyW5LItqeAtyKzAMJX4NdoOW5PohBOhSYCFtfZgituoNdODsEkyp0x85j0avWLMwg4kKUYHLTmAllB4KTarPGPpVfG8CB4dvme9GOB66g-RudA1cZwzfLkxcOu",
+  "signerPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP"
+}

@@ -7,7 +7,8 @@ import { T0, T1, makeKey, ms, statement, type Stored, type TestKey } from './key
 
 /** Corpus exports, and what the holder of a vault key can build from one. */
 
-const EXPORT_DIR = join(import.meta.dirname, '..', '..', 'testdata', 'conformance', 'export');
+// Server 3.0.0 output, frozen here: these tests rebuild exports from it under keys of their own, so a corpus regeneration must not move them.
+const EXPORT_DIR = join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'export');
 export const load = (name: string): RecordAuditExportInput =>
   JSON.parse(readFileSync(join(EXPORT_DIR, name), 'utf8')) as RecordAuditExportInput;
 

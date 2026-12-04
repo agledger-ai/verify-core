@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { verifyAuditExport } from '../audit-export.js';
 import type { RecordAuditExportInput, VerifyExportOptions } from '../audit-export.js';
 import type { FailureCode } from '../failures.js';
-import type { AgentPublicKeyJwk } from '../primitives.js';
+import { algorithmByName, runtimeCanCompute, type AgentPublicKeyJwk } from '../primitives.js';
+import type { Verdict } from '../key-statements.js';
 
 /**
  * EXPORT-kind conformance corpus runner.
@@ -52,6 +53,10 @@ interface ManifestVector {
     agentKeysFile?: string;
   };
   expectSignatureCoverage?: SignatureCoverageAssertion;
+  /** The verdict to compare; absent, a pass given trustAnchors reads `trusted`. */
+  expectVerdict?: Verdict;
+  /** Every signature algorithm the vector needs. A host that cannot compute one skips it. */
+  requiresAlgorithms: string[];
   note?: string;
 }
 
@@ -67,6 +72,10 @@ const manifest = loadJson<Manifest>('manifest-export.json');
 const exportVectors = manifest.vectors.filter((v) => v.kind === 'export');
 
 describe('verify-core conformance corpus (export kind)', () => {
+  it('every vector names the algorithms it needs', () => {
+    for (const v of exportVectors) expect(Array.isArray(v.requiresAlgorithms) && v.requiresAlgorithms.length > 0, v.file).toBe(true);
+  });
+
   it('manifest exists and carries export vectors', () => {
     expect(MANIFEST_PATH).toContain('manifest-export.json');
     expect(exportVectors.length).toBeGreaterThan(0);
@@ -74,7 +83,12 @@ describe('verify-core conformance corpus (export kind)', () => {
 
   for (const vector of exportVectors) {
     const label = `${vector.file} -> ${vector.expect}${vector.failureCode ? ` (${vector.failureCode})` : ''}`;
-    it(label, () => {
+    // The one reason a vector is skipped: this host cannot compute an algorithm it names.
+    const missing = vector.requiresAlgorithms.filter((name) => {
+      const algorithm = algorithmByName(name);
+      return algorithm === null || !runtimeCanCompute(algorithm);
+    });
+    it.skipIf(missing.length > 0)(label, () => {
       const exportData = loadJson<RecordAuditExportInput>(vector.file);
 
       const options: VerifyExportOptions = {};
@@ -91,6 +105,8 @@ describe('verify-core conformance corpus (export kind)', () => {
       const result = verifyAuditExport(exportData, options);
 
       expect(result.valid).toBe(vector.expect === 'pass');
+      if (vector.expectVerdict !== undefined) expect(result.verdict).toBe(vector.expectVerdict);
+      else if (vector.expect === 'pass' && vector.options?.trustAnchors) expect(result.verdict).toBe('trusted');
 
       if (vector.expect === 'fail') {
         expect(result.brokenAt).toBeDefined();

@@ -113,6 +113,13 @@ export {
   federationSignInput,
   normalizeFederationKey,
   FEDERATION_KEY_WINDOW_SKEW_MS,
+  FEDERATION_ACK_DOMAIN,
+  FEDERATION_ACK_KINDS,
+  FEDERATION_CO_SIGN_CLAIM_FIELDS,
+  FEDERATION_CO_SIGN_DOMAIN,
+  FederationKeyHistoryError,
+  verifyFederationAck,
+  verifyFederationCoSign,
 } from './federation-wire.js';
 export type {
   FederationKeyEntry,
@@ -123,6 +130,9 @@ export type {
   FederationWire,
   FederationWireOutcome,
   CheckFederationWireOptions,
+  FederationAckInput,
+  FederationCoSignInput,
+  FederationSignatureOutcome,
 } from './federation-wire.js';
 export { instantMs } from './instant.js';
 export { assertKnownOptions } from './options.js';

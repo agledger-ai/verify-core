@@ -9,7 +9,7 @@ import { verifyExportCheckpoint } from '../export-evidence.js';
 import { load, resignedUnder } from './export-fixtures.js';
 import { makeKey, type TestKey } from './key-statements-helpers.js';
 
-const DUMP = join(import.meta.dirname, '..', '..', 'testdata', 'conformance', 'dump', 'valid');
+const DUMP = join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'dump', 'valid');
 const ndjson = (name: string): Array<Record<string, unknown>> =>
   readFileSync(join(DUMP, name), 'utf8').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as Record<string, unknown>);
 

@@ -1,0 +1,63 @@
+{
+  "subject": "wire",
+  "entryType": "FEDERATION_STATE_SYNC",
+  "recordId": "8269b074-0682-4029-9e94-50552b395933",
+  "payload": {
+    "wire": {
+      "body": {
+        "type": "test-generic-v1",
+        "state": "ACTIVE",
+        "recordId": "8269b074-0682-4029-9e94-50552b395933",
+        "schemaRef": {
+          "type": "test-generic-v1",
+          "version": "1",
+          "publisher": "firing-peer",
+          "manifestDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "projectRef": "PROJ-7",
+        "platformRef": "PLAT-7",
+        "correlationId": "CORR-7",
+        "euAiActDomain": "employment",
+        "operatingMode": "cleartext",
+        "coSignRequired": false,
+        "externalTaskId": "TASK-7",
+        "idempotencyKey": "fbc2ee0f-8c09-422e-83b8-003d5cb4d37b",
+        "performerAgentId": "3e763627-67d3-4b5c-92b7-ef11e348e235",
+        "principalAgentId": "65475d2b-19d0-4e0f-97c3-6bc1531c870a",
+        "riskClassification": "high"
+      },
+      "path": "/federation/v1/state-transitions",
+      "nonce": "d9f633e54ea42fe66f4e44a57f18c5bf",
+      "method": "POST",
+      "scheme": "agledger.federation.v2",
+      "bodyHash": "9e346c8060fd24abe87d1c97f5e18286a69d8816ab6866508b7db0cedb424c4e",
+      "signature": "4314a8587a370df1035302fdadafdaae01dc26459b6d3676e6cb320ab3798fcd4928892fd7cf0fe856b18c66e1a6bb8692f422666822ecaacdead9b44ed1d702",
+      "timestamp": "2026-12-04T05:20:14.177Z",
+      "senderHubId": "0195f000-0000-7000-8000-0000000000b1",
+      "recipientHubId": "0195f000-0000-7000-8000-0000000000a0",
+      "senderPublicKey": "MCowBQYDK2VwAyEAPur9y+tsg2QP7ol1AeaZWSvvqXjZjQT35yQMzmgH2WQ="
+    },
+    "state": "ACTIVE",
+    "origin": {
+      "recordId": "8269b074-0682-4029-9e94-50552b395933",
+      "peerHubId": "0195f000-0000-7000-8000-0000000000b1"
+    },
+    "outcome": "inserted",
+    "peerHubId": "0195f000-0000-7000-8000-0000000000b1",
+    "schemaRef": {
+      "type": "test-generic-v1",
+      "version": "1",
+      "publisher": "firing-peer",
+      "manifestDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "recordType": "test-generic-v1",
+    "performerAgentId": "3e763627-67d3-4b5c-92b7-ef11e348e235",
+    "principalAgentId": "65475d2b-19d0-4e0f-97c3-6bc1531c870a"
+  },
+  "keys": [
+    {
+      "hubId": "0195f000-0000-7000-8000-0000000000b1",
+      "publicKey": "MCowBQYDK2VwAyEAPur9y+tsg2QP7ol1AeaZWSvvqXjZjQT35yQMzmgH2WQ="
+    }
+  ]
+}

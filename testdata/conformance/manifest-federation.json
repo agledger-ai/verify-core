@@ -1,0 +1,555 @@
+{
+  "description": "FEDERATION-kind conformance vectors for the federation checks of @agledger/verify-core and @agledger/verify. Each is a JSON document (a sealed peer message, a federation key history, a signed ack or a co-sign counter-signature) produced by the AGLedger Server, then tamper-transformed where it is a fail vector; SPEC.md says what each subject holds and how it is checked.",
+  "formatVersion": "2.0",
+  "canonicalization": "RFC8949-CDE",
+  "generatedAt": "2026-12-04T05:20:14.696Z",
+  "provenance": {
+    "producedBy": "AGLedger Server conformance generator",
+    "serverVersion": "4.0.0",
+    "formatVersion": "2.0"
+  },
+  "vectors": [
+    {
+      "file": "federation/wire-ml-dsa-87-state-transition.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "A state transition (ACTIVE) a peer signed under an ML-DSA-87 federation key, as the receiving Server sealed it in its FEDERATION_STATE_SYNC entry. The body carries every optional field the wire admits. The sender key is supplied."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-state-transition-no-keys.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The same sealed state transition with an empty keys list. The body hash and the entry fields are checked and the signature is not, because no key is supplied for the sender."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-signal.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "A settlement signal (RELEASE) a peer signed under an ML-DSA-87 federation key, as the receiving Server sealed it in its FEDERATION_SIGNAL_RECEIVED entry. The sender key is supplied."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-co-sign-response.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The co-sign request a peer signed under an ML-DSA-87 federation key, as the receiving Server sealed it in the FEDERATION_CO_SIGN_RESPONDED entry that holds its counter-signature. The sender key is supplied."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-body-edited.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The sealed body copy has state changed from ACTIVE to FULFILLED after sealing, so it no longer hashes to the bodyHash the sender signed. The entry fields and the signature are untouched."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "One character of the ML-DSA-87 signature changed, keeping its spelling and length. The body hash and the entry fields hold, so the signature check is what fails."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-signature-padded.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The valid ML-DSA-87 signature spelled as padded base64url, with two trailing \"=\" characters. A federation signature has one spelling, base64url without padding, so the padded form is refused although it decodes to the same bytes."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-entry-state-disagrees.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The chain entry projects state FULFILLED while the sealed message the sender signed says ACTIVE. The body, its hash and the signature are untouched, so the disagreement between the entry and the message is what fails."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-recipient-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The sealed recipient hub id names another Server. The recipient is part of the sign input, so the signature no longer verifies. The sender key is supplied."
+    },
+    {
+      "file": "federation/wire-ml-dsa-87-wrong-key.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The unmodified sealed message, with a keys list that names a different ML-DSA-87 key for the sender hub than the one that signed it."
+    },
+    {
+      "file": "federation/wire-es384-state-transition.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "A state transition (ACTIVE) a peer signed under an ES384 federation key (a 96-byte r||s signature with low S, base64url without padding), as the receiving Server sealed it. The sender key is supplied."
+    },
+    {
+      "file": "federation/wire-es384-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "One character of the ES384 signature changed inside r, keeping its spelling, length and low S. The signature check is what fails."
+    },
+    {
+      "file": "federation/wire-es384-signature-high-s.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The signature re-spelled with s replaced by n minus s. That is still a valid ECDSA signature over the sign input, but a federation signature has one spelling, r||s with low S, so the high-S form is refused."
+    },
+    {
+      "file": "federation/wire-es384-signature-standard-base64.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The valid signature spelled in the standard base64 alphabet (\"+\" and \"/\" in place of \"-\" and \"_\"). The decoded bytes are the same, but a federation signature has one spelling, base64url, so the standard alphabet is refused. A 96-byte signature needs no padding, so a padded spelling does not exist for ES384."
+    },
+    {
+      "file": "federation/wire-ed25519-state-transition.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "Ed25519"
+      ],
+      "note": "A state transition in the form a Server before 4.0.0 sealed it: the sender key is Ed25519 and the signature is 128 lowercase hex characters. A Server from 4.0.0 on accepts no Ed25519 peer key, so this document is constructed: the payload of a sealed ML-DSA-87 message, with its sender key replaced by a fixed Ed25519 key and its signature made by that key over the unchanged sign input. The sender key is supplied."
+    },
+    {
+      "file": "federation/wire-ed25519-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "CHAIN_FEDERATION_WIRE_INVALID",
+      "requiresAlgorithms": [
+        "Ed25519"
+      ],
+      "note": "The pre-4.0.0 Ed25519 message with one hex character of its signature changed."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-state-transition.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack the receiving Server returned for a state transition (value FULFILLED), signed under its ML-DSA-87 federation key."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-state-transition-value-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack for a state transition with its value changed after signing, so the signature covers other bytes."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-state-transition-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack for a state transition with one character of its ML-DSA-87 signature changed, keeping its spelling and length."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-state-transition-kind-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The signature the Server made for a state transition presented as a signal ack. The kind is part of the signed bytes, so a signature made for one kind is not valid for another."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-signal.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack the receiving Server returned for a settlement signal (value RELEASE), signed under its ML-DSA-87 federation key."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-signal-value-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack for a settlement signal with its value changed after signing, so the signature covers other bytes."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-signal-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack for a settlement signal with one character of its ML-DSA-87 signature changed, keeping its spelling and length."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-signal-kind-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The signature the Server made for a settlement signal presented as a dispute ack. The kind is part of the signed bytes, so a signature made for one kind is not valid for another."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-dispute.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack the receiving Server returned for a dispute leg (value opened), signed under its ML-DSA-87 federation key."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-dispute-value-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack for a dispute leg with its value changed after signing, so the signature covers other bytes."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-dispute-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The ack for a dispute leg with one character of its ML-DSA-87 signature changed, keeping its spelling and length."
+    },
+    {
+      "file": "federation/ack-ml-dsa-87-dispute-kind-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The signature the Server made for a dispute leg presented as a ack ack. The kind is part of the signed bytes, so a signature made for one kind is not valid for another."
+    },
+    {
+      "file": "federation/co-sign-ml-dsa-87.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The counter-signature the receiving Server returned over a co-sign claim (recommendation SETTLE, state FULFILLED), signed under its ML-DSA-87 federation key."
+    },
+    {
+      "file": "federation/co-sign-ml-dsa-87-claim-edited.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The claim with its recommendation changed from SETTLE to HOLD after the counter-signature was made. The outcomeHash still names the original recommendation."
+    },
+    {
+      "file": "federation/co-sign-ml-dsa-87-transport-signature.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "A transport signature the same ML-DSA-87 federation key made over a message to the peer, presented as the counter-signature. A signature made for the transport domain is not valid for the co-sign domain."
+    },
+    {
+      "file": "federation/ack-es384-state-transition.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack the receiving Server returned for a state transition (value FULFILLED), signed under its ES384 federation key."
+    },
+    {
+      "file": "federation/ack-es384-state-transition-value-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack for a state transition with its value changed after signing, so the signature covers other bytes."
+    },
+    {
+      "file": "federation/ack-es384-state-transition-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack for a state transition with one character of its ES384 signature changed, keeping its spelling and length."
+    },
+    {
+      "file": "federation/ack-es384-state-transition-kind-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The signature the Server made for a state transition presented as a signal ack. The kind is part of the signed bytes, so a signature made for one kind is not valid for another."
+    },
+    {
+      "file": "federation/ack-es384-signal.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack the receiving Server returned for a settlement signal (value RELEASE), signed under its ES384 federation key."
+    },
+    {
+      "file": "federation/ack-es384-signal-value-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack for a settlement signal with its value changed after signing, so the signature covers other bytes."
+    },
+    {
+      "file": "federation/ack-es384-signal-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack for a settlement signal with one character of its ES384 signature changed, keeping its spelling and length."
+    },
+    {
+      "file": "federation/ack-es384-signal-kind-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The signature the Server made for a settlement signal presented as a dispute ack. The kind is part of the signed bytes, so a signature made for one kind is not valid for another."
+    },
+    {
+      "file": "federation/ack-es384-dispute.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack the receiving Server returned for a dispute leg (value opened), signed under its ES384 federation key."
+    },
+    {
+      "file": "federation/ack-es384-dispute-value-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack for a dispute leg with its value changed after signing, so the signature covers other bytes."
+    },
+    {
+      "file": "federation/ack-es384-dispute-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The ack for a dispute leg with one character of its ES384 signature changed, keeping its spelling and length."
+    },
+    {
+      "file": "federation/ack-es384-dispute-kind-changed.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The signature the Server made for a dispute leg presented as a ack ack. The kind is part of the signed bytes, so a signature made for one kind is not valid for another."
+    },
+    {
+      "file": "federation/co-sign-es384.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The counter-signature the receiving Server returned over a co-sign claim (recommendation SETTLE, state FULFILLED), signed under its ES384 federation key."
+    },
+    {
+      "file": "federation/co-sign-es384-claim-edited.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The claim with its recommendation changed from SETTLE to HOLD after the counter-signature was made. The outcomeHash still names the original recommendation."
+    },
+    {
+      "file": "federation/co-sign-es384-transport-signature.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_SIGNATURE_INVALID",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "A transport signature the same ES384 federation key made over a message to the peer, presented as the counter-signature. A signature made for the transport domain is not valid for the co-sign domain."
+    },
+    {
+      "file": "federation/key-history-genesis-ml-dsa-87.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The history of a Server with one federation key, an ML-DSA-87 key recorded by a genesis statement. The pin is that key and its window is open at both ends: a first key has no recorded activation."
+    },
+    {
+      "file": "federation/key-history-succession-ml-dsa-87.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The history after a succession from one ML-DSA-87 key to another, signed by both. The pin is the newer key. The older key is trusted with its window closed at the instant the newer key took over."
+    },
+    {
+      "file": "federation/key-history-succession-ml-dsa-87-from-older-key.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The same succession read from the older key as the pin. The succession statement both keys signed reaches the newer key, so both keys are trusted with the same windows."
+    },
+    {
+      "file": "federation/key-history-succession-from-ed25519.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "Ed25519",
+        "ML-DSA-87"
+      ],
+      "note": "The history of a Server that took an ML-DSA-87 key over from the Ed25519 key a release before 4.0.0 held. The Ed25519 key signs its own genesis statement and the succession in hex, and the ML-DSA-87 key signs the succession in base64url. The pin is the ML-DSA-87 key."
+    },
+    {
+      "file": "federation/key-history-genesis-es384.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ES384"
+      ],
+      "note": "The history of a Server with one federation key, an ES384 key recorded by a genesis statement. The pin is that key and its window is open at both ends."
+    },
+    {
+      "file": "federation/key-history-pin-not-admitted.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_KEY_HISTORY_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The genesis history of one Server read with a pin that is another ML-DSA-87 key. No statement admits that key, so no key is trusted."
+    },
+    {
+      "file": "federation/key-history-genesis-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_KEY_HISTORY_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The genesis statement with one character of its subject signature changed. The only statement that admits the pinned key does not verify, so no key is trusted."
+    },
+    {
+      "file": "federation/key-history-succession-predecessor-signature-flipped-from-older-key.json",
+      "kind": "federation",
+      "expect": "pass",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The succession statement with one character of the older key's signature changed, read from the older key as the pin. The older key rests on its own genesis statement, which verifies; the altered succession does not, so the newer key is not reached. expectKeys lists only the older key, with an open window."
+    },
+    {
+      "file": "federation/key-history-succession-predecessor-signature-flipped-from-newer-key.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_KEY_HISTORY_INVALID",
+      "requiresAlgorithms": [
+        "ML-DSA-87"
+      ],
+      "note": "The same altered succession read from the newer key as the pin. The statement that admits the newer key does not verify, so no key is trusted."
+    },
+    {
+      "file": "federation/key-history-succession-from-ed25519-predecessor-signature-flipped.json",
+      "kind": "federation",
+      "expect": "fail",
+      "failureCode": "FEDERATION_KEY_HISTORY_INVALID",
+      "requiresAlgorithms": [
+        "Ed25519",
+        "ML-DSA-87"
+      ],
+      "note": "The succession from the Ed25519 key with one hex character of the predecessor signature changed, read from the ML-DSA-87 key as the pin. The statement that admits the pinned key does not verify, so no key is trusted."
+    }
+  ]
+}

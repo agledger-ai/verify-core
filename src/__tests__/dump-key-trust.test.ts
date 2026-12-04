@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildKeyRegistry, earliestKeyActivation, verifyChain, type NormalizedEntry } from '../chain.js';
@@ -22,6 +22,9 @@ import type { FailureCode } from '../failures.js';
  */
 
 const CORPUS = join(import.meta.dirname, '..', '..', 'testdata', 'conformance');
+/** Server 3.0.0 dumps, frozen: the named walks below are written against their keys and statements. */
+const SERVER_3 = join(import.meta.dirname, 'fixtures', 'server-3.0.0');
+let root = CORPUS;
 
 interface DumpVector {
   file: string;
@@ -43,7 +46,7 @@ interface VaultRow {
 }
 
 function ndjson<T>(dir: string, file: string): T[] {
-  return readFileSync(join(CORPUS, dir, file), 'utf8').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as T);
+  return readFileSync(join(root, dir, file), 'utf8').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as T);
 }
 
 /** Every code the walk and the chains it grades report for one dump. */
@@ -118,7 +121,10 @@ describe('key-statement walk over the dump corpus: vectors that pin trustAnchors
   const pinned = manifest.vectors.filter(
     (v) => v.options?.trustAnchors !== undefined
       && v.options.distrustedKeys === undefined
-      && !/^(CHECKPOINT|TENANT)_/.test(v.failureCode ?? ''),
+      && !/^(CHECKPOINT|TENANT)_/.test(v.failureCode ?? '')
+      // Batch heads and history seals reach a dump in files of their own,
+      // which the dump verifier reads; its runner holds those vectors.
+      && !/^dump\/(batched|history)-/.test(v.file),
   );
 
   it('the corpus carries them', () => {
@@ -138,6 +144,8 @@ describe('key-statement walk over the dump corpus: pass vectors pinned on the Se
   // Every pass vector whose registry columns are the Server's own, the
   // rotation boundary included: it re-signs the window it tests.
   const vectors = ['dump/valid', 'dump/valid-es256', 'dump/valid-identity', 'dump/valid-unsigned-history-then-signed', 'dump/valid-rotation-boundary'];
+  beforeAll(() => { root = SERVER_3; });
+  afterAll(() => { root = CORPUS; });
 
   it.each(vectors)('%s verifies clean with every signed entry anchored', (dir) => {
     const { codes, chains } = gradeDump(dir, [currentPin(dir)]);
@@ -179,7 +187,8 @@ describe('key-statement walk over the dump corpus: pass vectors pinned on the Se
     // chain-key-expired's current key is the successor whose closure retires
     // the vault key, so the pin is the vault key, as the manifest gives it.
     for (const [dir, code] of [['dump/chain-key-not-yet-active', 'CHAIN_KEY_NOT_YET_ACTIVE'], ['dump/chain-key-expired', 'CHAIN_KEY_EXPIRED']] as const) {
-      const pin = manifest.vectors.find((v) => v.file === dir)!.options!.trustAnchors!;
+      const frozen = JSON.parse(readFileSync(join(SERVER_3, 'manifest-dump.json'), 'utf8')) as { vectors: DumpVector[] };
+      const pin = frozen.vectors.find((v) => v.file === dir)!.options!.trustAnchors!;
       const { codes } = gradeDump(dir, pin);
       expect(new Set(codes)).toEqual(new Set([code]));
     }

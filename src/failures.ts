@@ -144,6 +144,9 @@ export type FailureCode =
   | 'BATCH_UNATTESTED'
   | 'BATCH_LEAF_MISMATCH'
   | 'BATCH_HEAD_INVALID'
+  // --- federation signatures and key history read on their own ---
+  | 'FEDERATION_SIGNATURE_INVALID'
+  | 'FEDERATION_KEY_HISTORY_INVALID'
   // --- the history seal over what classical keys signed ---
   | 'HISTORY_SEAL_INVALID'
   | 'HISTORY_SEAL_EXCEEDED'
@@ -258,6 +261,10 @@ const SUGGESTIONS: Record<FailureCode, string> = {
     'A batched entry\'s inclusion proof does not reach the root its batch head signs from the entry\'s own leaf (chain key, chain position and payloadHash), or the batch leaf filed for it names another entry hash. The head does not cover these bytes: the entry or its proof was altered after the head was signed. Treat the entry as unsigned and re-obtain the artifact from the operator (Server scan: batch_leaf_mismatch).',
   BATCH_HEAD_INVALID:
     'The batch head a batched entry names is absent from the artifact, does not decode, signs another id, tree size, root or leaf format than it is filed under, or does not verify under an anchored key inside that key\'s window at the head\'s write time; the detail says which. Every entry the head covers is unattested. Re-obtain the artifact, verify with keys taken out of band, and compare with the Server\'s own scan (batch_head_invalid).',
+  FEDERATION_SIGNATURE_INVALID:
+    'A signature a Server returned to its federation peer does not hold: an acknowledgement (serverSignature) or a co-sign counter-signature is not in the one spelling its key\'s algorithm takes, is under a key that is not an ML-DSA-87 or ES384 federation key, or does not verify over its own domain and fields. A signature made for one domain or one acknowledgement kind does not verify as another.',
+  FEDERATION_KEY_HISTORY_INVALID:
+    'A federation key history does not hold for the key pinned beside it: the pin is not a key the history admits, the statement that admits it does not verify, or the document is another hub\'s. Pin a key the history lists (the hub\'s current key, or one you held before a change), or obtain the history from the hub\'s /.well-known/agledger-federation-keys.json again.',
   HISTORY_SEAL_INVALID:
     'The history seal that covers an entry signed by an Ed25519, ES256 or ES384 key does not hold: it does not decode, is not signed by an anchored ML-DSA key inside that key\'s window, is not bound both ways to the closure that retired its key, its inclusion proof does not reach the signed root, or the chain\'s entry at the sealed position is not the one the seal names. The seal is what an ML-DSA key signs over everything written under earlier keys, so nothing else vouches for the entry against a forged classical signature.',
   HISTORY_SEAL_EXCEEDED:

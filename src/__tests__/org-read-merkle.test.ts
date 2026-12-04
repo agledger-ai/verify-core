@@ -124,7 +124,7 @@ describe('org-read Merkle primitives (RFC 9162 §2.1, hex)', () => {
   });
 });
 
-const DUMP_DIR = join(import.meta.dirname, '..', '..', 'testdata', 'conformance', 'dump');
+const DUMP_DIR = join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'dump');
 
 function ndjson<T>(vector: string, file: string): T[] {
   return readFileSync(join(DUMP_DIR, vector, file), 'utf8')

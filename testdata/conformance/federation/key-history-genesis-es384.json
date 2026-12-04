@@ -1,0 +1,43 @@
+{
+  "subject": "key-history",
+  "keys": [
+    {
+      "hubId": "0195f000-0000-7000-8000-0000000000d4",
+      "publicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP",
+      "history": {
+        "hubId": "0195f000-0000-7000-8000-0000000000d4",
+        "anchoredFrom": "sha256:86132ff8643fe27f8f27bc05448269495a2294af02e139ebb9b760a554268e57",
+        "statementDomain": "agledger.federation.key-statement.v1",
+        "keys": [
+          {
+            "publicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP",
+            "spkiSha256": "86132ff8643fe27f8f27bc05448269495a2294af02e139ebb9b760a554268e57",
+            "keyId": "86132ff8643fe27f",
+            "activatedAt": null,
+            "retiredAt": null,
+            "status": "active",
+            "linked": true,
+            "statementId": "01a23f7e-f530-728f-aaf8-2d3606b9a3a6"
+          }
+        ],
+        "statements": [
+          {
+            "id": "01a23f7e-f530-728f-aaf8-2d3606b9a3a6",
+            "kind": "genesis",
+            "payload": "{\"hubId\":\"0195f000-0000-7000-8000-0000000000d4\",\"subject\":{\"activatedAt\":null,\"publicKey\":\"MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP\",\"spkiSha256\":\"86132ff8643fe27f8f27bc05448269495a2294af02e139ebb9b760a554268e57\"},\"typ\":\"genesis\"}",
+            "subjectSignature": "fDWIFbGpSSHpCftDFH854VIem23W1G-M0_XjUr5EE_cYc5GU5eoalcPA8Ba-h6tmVflC07hxYpf9sa3NvY3sqMtY3h2eEWHqnYVozmjcC33gsmGS2g1ymXaLNiyUyQGX",
+            "predecessorSignature": null,
+            "createdAt": "2026-12-04T05:20:14.640190Z"
+          }
+        ]
+      }
+    }
+  ],
+  "expectKeys": [
+    {
+      "publicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP",
+      "activatedAt": null,
+      "retiredAt": null
+    }
+  ]
+}

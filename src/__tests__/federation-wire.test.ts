@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 import { verifyAuditExport, type RecordAuditExportInput } from '../audit-export.js';
 import {
+  FederationKeyHistoryError,
   buildFederationKeyRegistry,
   canonicalizeJson,
   type FederationKeyHistoryDocument,
@@ -495,9 +496,21 @@ describe('a sealed federation message under a key the sender has since changed',
     const altered = structuredClone(succession);
     const stmt = altered.statements[1]!;
     (altered.statements as Array<typeof stmt>)[1] = { ...stmt, payload: stmt.payload.replace('04:22:03', '04:21:03') };
-    expect(() => buildFederationKeyRegistry([{ hubId: hub, publicKey: k('K3').publicKey, history: altered }])).toThrow(/does not hold/);
+    // A statement that does not verify takes no part, so what rests on it is not trusted.
+    const pinned = (publicKey: string) => () => buildFederationKeyRegistry([{ hubId: hub, publicKey, history: altered }]);
+    const whole = buildFederationKeyRegistry([{ hubId: hub, publicKey: k('K3').publicKey, history: succession }]).get(hub)!;
+    let withAltered: ReturnType<typeof buildFederationKeyRegistry> | null = null;
+    try {
+      withAltered = pinned(k('K3').publicKey)();
+    } catch (err) {
+      expect(err).toBeInstanceOf(FederationKeyHistoryError);
+      expect((err as FederationKeyHistoryError).code).toBe('FEDERATION_KEY_HISTORY_INVALID');
+      expect((err as Error).message).toMatch(/do not verify and take no part/);
+    }
+    if (withAltered !== null) expect(withAltered.get(hub)!.length).toBeLessThan(whole.length);
     expect(() => buildFederationKeyRegistry([{ hubId: 'another-hub', publicKey: k('K3').publicKey, history: succession }])).toThrow(/key history of hub/);
-    expect(() => buildFederationKeyRegistry([{ hubId: hub, publicKey: stranger.publicKey, history: succession }])).toThrow(/no key pinned for hub .* appears in the key history/);
+    expect(() => buildFederationKeyRegistry([{ hubId: hub, publicKey: stranger.publicKey, history: succession }])).toThrow(/no key pinned for hub .* is a key the history given for it admits/);
+    expect(() => buildFederationKeyRegistry([{ hubId: hub, publicKey: stranger.publicKey, history: succession }])).toThrow(FederationKeyHistoryError);
   });
 
   it('places a message by its signed timestamp: an edited createdAt moves no verdict', () => {

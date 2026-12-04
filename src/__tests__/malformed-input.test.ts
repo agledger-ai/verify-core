@@ -22,7 +22,7 @@ import {
  */
 
 const HERE = import.meta.dirname;
-const CONFORMANCE_DIR = join(HERE, '..', '..', 'testdata', 'conformance');
+const CONFORMANCE_DIR = join(HERE, 'fixtures', 'server-3.0.0');
 
 function load<T = RecordAuditExportInput>(rel: string): T {
   return JSON.parse(readFileSync(join(CONFORMANCE_DIR, rel), 'utf8')) as T;

@@ -1,0 +1,14 @@
+{
+  "subject": "co-sign",
+  "claim": {
+    "recordId": "29173def-72c7-4aa0-9b4b-7652332de5e7",
+    "recommendation": "SETTLE",
+    "outcome": "accept",
+    "outcomeHash": "7b219e91a6bf5295c82021051721438bb16dcef8a3f503beb23e3474c671baed",
+    "state": "FULFILLED",
+    "performerHubId": "0195f000-0000-7000-8000-0000000000b1",
+    "validUntil": "2026-12-04T06:20:14.572Z"
+  },
+  "counterSignature": "lHXjtgmcYeYK9NyW5VYhZa6baEHuSJbFmdC9S8p0GgJzMlDfyTwHZ_EOLSH0IY_1L2_1tzt8LbV5GtAQRxYmQHhJWOuR9kVFvpZjF5IQJ9dmiUjDgvPknCjuvHdrkv_m",
+  "signerPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP"
+}
