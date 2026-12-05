@@ -81,22 +81,22 @@ cause of action accrues, to the maximum extent permitted by applicable law.
 
 6. EXPORT COMPLIANCE
 
-The Software may include cryptographic functionality, including Ed25519
-(EdDSA), ECDSA using curve P-256 with SHA-256, HMAC-SHA-256, AES-256-GCM,
-HKDF-SHA-256, and SHA-256. AGLedger LLC classifies the Software under
-ECCN 5D002 in good faith. To the extent AGLedger LLC makes the source code of
-the Software publicly available through a public repository, that source code
-is subject to the treatment afforded under 15 CFR § 742.15(b) of the U.S.
-Export Administration Regulations. Binary and object-code distributions are
-subject to License Exception ENC under 15 CFR § 740.17(b)(1) as self-classified
-mass-market encryption items, for which AGLedger LLC submits the annual self-
-classification report to the U.S. Bureau of Industry and Security (BIS) under
-15 CFR § 740.17(e)(3). This statement is not a warranty; you are responsible
-for independently
-confirming the correct classification and license authority for your use,
-destination, and end-user. You shall not export or re-export the Software to
-any destination, entity, or end-use prohibited by applicable export, sanctions,
-or trade-control laws.
+The Software may include cryptographic functionality, including ML-DSA (NIST
+FIPS 204), ECDSA using curve P-384 with SHA-384, ECDSA using curve P-256 with
+SHA-256, Ed25519 (EdDSA), HMAC-SHA-256, AES-256-GCM, HKDF-SHA-256, PBKDF2 with
+HMAC-SHA-256, SHA-256, SHA-384, and SHAKE256. AGLedger LLC classifies the
+Software under ECCN 5D002 in good faith. To the extent AGLedger LLC makes the
+source code of the Software publicly available through a public repository,
+that source code is subject to the treatment afforded under 15 CFR § 742.15(b)
+of the U.S. Export Administration Regulations. Binary and object-code
+distributions are subject to License Exception ENC under 15 CFR § 740.17(b)(1)
+as self-classified mass-market encryption items, for which AGLedger LLC submits
+the annual self-classification report to the U.S. Bureau of Industry and
+Security (BIS) under 15 CFR § 740.17(e)(3). This statement is not a warranty;
+you are responsible for independently confirming the correct classification and
+license authority for your use, destination, and end-user. You shall not export
+or re-export the Software to any destination, entity, or end-use prohibited by
+applicable export, sanctions, or trade-control laws.
 
 7. TRADEMARKS
 
