@@ -1,5 +1,5 @@
 {
-  "recordId": "3c22a7af-beac-499e-8249-bc0cd37a51f7",
+  "recordId": "c5592e75-e838-425b-bd2c-69d82d65345a",
   "chainIntegrity": true,
   "chainIntegrityReason": null,
   "chainIntegrityDetail": null,
@@ -39,20 +39,20 @@
     "offlineVerifier": "Turnkey offline verifier: `@agledger/verify` 3.0.0 or later on npm, the `minVerifierVersion` /v1/verification-keys publishes for each signing key; an older release fails a dump of this Server once an admin has read a record. Run `agledger-verify <dump-dir> --trust-anchor <pin>` against a vault dump for the full chain, signature and checkpoint cross-check, with no AGLedger code in the dependency tree. The pin is `sha256:` and the hex SHA-256 of the signing key's SPKI (the DER that `publicKey` on /v1/verification-keys carries in base64): the installer prints it as `Vault signing key pin` when it mints the key, and again in its closing summary, and an auditor takes it from the operator's record of that, not from this Server; without one the verifier reports VERIFIED, NOT ANCHORED. Produce the dump with `./scripts/vault-dump.sh <out-dir>` from the install bundle, which runs the dump tool shipped in the image (`dist/scripts/dump-vault.js`), or with `pnpm vault:dump <out-dir>` (`scripts/dump-vault.ts`) from a source checkout. Either takes `--org <id>` to scope the dump to one org, which leaves out the platform-ops chain."
   },
   "exportMetadata": {
-    "recordId": "3c22a7af-beac-499e-8249-bc0cd37a51f7",
-    "orgId": "8fb26573-4d18-41c4-b5fd-00899c9a620e",
+    "recordId": "c5592e75-e838-425b-bd2c-69d82d65345a",
+    "orgId": "be33c515-7dbb-4751-8711-abb93629a5e0",
     "type": "test-generic-v1",
     "schemaRef": null,
     "schemaBinding": "not_signed",
     "operatingMode": "cleartext",
-    "exportDate": "2026-12-04T19:20:02.844Z",
+    "exportDate": "2026-12-05T14:54:46.773Z",
     "totalEntries": 3,
     "expectedEntries": null,
     "checkpointEvidence": {
       "version": 1,
-      "chainKey": "3c22a7af-beac-499e-8249-bc0cd37a51f7",
-      "evidenceReadAt": "2026-12-04T19:20:02.830Z",
-      "anchorsJudgedThroughIat": 1796412001,
+      "chainKey": "c5592e75-e838-425b-bd2c-69d82d65345a",
+      "evidenceReadAt": "2026-12-05T14:54:46.762Z",
+      "anchorsJudgedThroughIat": 1796482485,
       "coverage": "no_checkpoint",
       "uncoveredFromPosition": 1,
       "uncoveredEntries": 3,
@@ -80,18 +80,18 @@
     },
     "signingKeyWindows": {
       "8d262497bd9831f7": {
-        "activatedAt": "2026-12-04T19:20:02.730Z",
+        "activatedAt": "2026-12-05T14:54:46.651Z",
         "retiredAt": null
       }
     },
     "signingKeyStatements": {
       "8d262497bd9831f7": [
         {
-          "id": "01a2427f-d1c3-73dc-a349-ea0762a2254f",
+          "id": "01a246b3-5193-7d73-bc40-24c7f8b92a74",
           "kind": "genesis",
-          "createdAt": "2026-12-04T19:20:02.755719Z",
+          "createdAt": "2026-12-05T14:54:46.676251Z",
           "cose": [
-            "0oRYPKMBOCIDeCthcHBsaWNhdGlvbi92bmQuYWdsZWRnZXIua2V5LXN0YXRlbWVudCtjYm9yBEiNJiSXvZgx96BZAU6kY2lhdBprExJjY2lzc3ZodHRwczovL2FnbGVkZ2VyLmxvY2FsY3R5cGdnZW5lc2lzZ3N1YmplY3SlY2FsZ2VFUzM4NGNraWRwOGQyNjI0OTdiZDk4MzFmN2RzcGtpWHgwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAS+d0Kp4nOi7Ls7aNYcFuDEK7VdajbV96s6fVk3wnOhpYQ5KG08YqcfYhjGZ25bV5lNsAf1ygPdORJ8/HG6zIIaVEDIAn/tk+vUi1JaJqFZwhoT47IYSv3i6qygBMykNUlqc3BraVNoYTI1NnhAOGQyNjI0OTdiZDk4MzFmNzc3Y2Y3MWY3MjlhOWJhYTMyOWMxM2EyYzM3MGIzNmQxNTg1Y2VjZjJjNGZhYzYwZWthY3RpdmF0ZWRBdHgbMjAyNi0xMi0wNFQxOToyMDowMi43MzA3MTdaWGBldYyWUw61lXDV4jzVlfobyBrDsxY7+ul4XMGGKQRxVju6gs8v9T73kApcfVFVVKotQOla1kaqSvnkM0UU257IaJdC6aJR6JazjWq0xqBzfetH6H3z1GWL7qz/FBc4J+s="
+            "0oRYPKMBOCIDeCthcHBsaWNhdGlvbi92bmQuYWdsZWRnZXIua2V5LXN0YXRlbWVudCtjYm9yBEiNJiSXvZgx96BZAU6kY2lhdBprFCW3Y2lzc3ZodHRwczovL2FnbGVkZ2VyLmxvY2FsY3R5cGdnZW5lc2lzZ3N1YmplY3SlY2FsZ2VFUzM4NGNraWRwOGQyNjI0OTdiZDk4MzFmN2RzcGtpWHgwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAS+d0Kp4nOi7Ls7aNYcFuDEK7VdajbV96s6fVk3wnOhpYQ5KG08YqcfYhjGZ25bV5lNsAf1ygPdORJ8/HG6zIIaVEDIAn/tk+vUi1JaJqFZwhoT47IYSv3i6qygBMykNUlqc3BraVNoYTI1NnhAOGQyNjI0OTdiZDk4MzFmNzc3Y2Y3MWY3MjlhOWJhYTMyOWMxM2EyYzM3MGIzNmQxNTg1Y2VjZjJjNGZhYzYwZWthY3RpdmF0ZWRBdHgbMjAyNi0xMi0wNVQxNDo1NDo0Ni42NTE2MzZaWGAT6Ie8A2tbJsl0sk297OHpPydv98Z1c42lyf/5z7nDqVrpGw5D5YKbJ+OfcAgyyS5B+KNNMY3bgVBr+z5pk4FTSWxFZtJz5xO5kHv9wlhgnTcnSVm/ZVjHUkyE28ODDVc="
           ]
         }
       ]
@@ -101,12 +101,12 @@
   "entries": [
     {
       "chainPosition": 1,
-      "createdAt": "2026-12-04T19:20:02.804Z",
-      "recordId": "3c22a7af-beac-499e-8249-bc0cd37a51f7",
-      "actorId": "83807fdd-922e-4cb9-ba8d-8573d60a9ffb",
+      "createdAt": "2026-12-05T14:54:46.727Z",
+      "recordId": "c5592e75-e838-425b-bd2c-69d82d65345a",
+      "actorId": "65de77c0-04f0-4d67-9f0b-1a30aef7b0cd",
       "actorRole": "admin",
-      "actorOwnerId": "8fb26573-4d18-41c4-b5fd-00899c9a620e",
-      "actorDisplayName": "Org-8fb26573",
+      "actorOwnerId": "be33c515-7dbb-4751-8711-abb93629a5e0",
+      "actorDisplayName": "Org-be33c515",
       "actorOwnerType": "org",
       "actorOidcIss": null,
       "actorOidcSub": null,
@@ -118,9 +118,9 @@
         "phase": "create"
       },
       "integrity": {
-        "payloadHash": "2a0024db17865db5a77352cdb2f8acae16e41c1a2f1c04c48d1a32ddc972feba",
+        "payloadHash": "47d3400d276d059d34bb370ebe45e3e5b18e8fbe74e6186fa589f33603dc2c98",
         "previousHash": null,
-        "coseSign1": "0oRYr6UBOCIDeBxhcHBsaWNhdGlvbi92bmQuaW4tdG90bytjYm9yBEiNJiSXvZgx9w+kAXZodHRwczovL2FnbGVkZ2VyLmxvY2FsAngkM2MyMmE3YWYtYmVhYy00OTllLTgyNDktYmMwY2QzN2E1MWY3BhprExJiOgABAAKjAVCDgH/dki5MubqNhXPWCp/7AmVhZG1pbgNQj7Jlc00YQcS1/QCJnJpiDjoAAQAAogEBAvagWQEepGVfdHlwZXgfaHR0cHM6Ly9pbi10b3RvLmlvL1N0YXRlbWVudC92MWdzdWJqZWN0gaJkbmFtZWlyZWNvcmRfaWRmZGlnZXN0oWZzaGEyNTZYIB8hhmzxqSVHZoFiG0DKNg8Gb62EzcpEFeUrnFbZkLO8aXByZWRpY2F0ZaNncGF5bG9hZKJhbgFlcGhhc2VmY3JlYXRlaXJlY29yZF9pZHgkM2MyMmE3YWYtYmVhYy00OTllLTgyNDktYmMwY2QzN2E1MWY3amVudHJ5X3R5cGVuUkVDT1JEX0NSRUFURURtcHJlZGljYXRlVHlwZXguaHR0cHM6Ly9hZ2xlZGdlci5haS9wcmVkaWNhdGVzL3JlY29yZC1zdGF0ZS92MVhgghbOw9MfRp/RcVkDqHQcxAXG7L6dmZCqL382/wchw0+rJOScIGUhJ22zGAou0djwDW3wjRpFvWq0Ck4zdcE9Vk9jhN6kENcte5a5zgbposW85Wz7jfewHLqRNPWy/+2N",
+        "coseSign1": "0oRYr6UBOCIDeBxhcHBsaWNhdGlvbi92bmQuaW4tdG90bytjYm9yBEiNJiSXvZgx9w+kAXZodHRwczovL2FnbGVkZ2VyLmxvY2FsAngkYzU1OTJlNzUtZTgzOC00MjViLWJkMmMtNjlkODJkNjUzNDVhBhprFCW2OgABAAKjAVBl3nfABPBNZ58LGjCu97DNAmVhZG1pbgNQvjPFFX27R1GHEau5Niml4DoAAQAAogEBAvagWQEepGVfdHlwZXgfaHR0cHM6Ly9pbi10b3RvLmlvL1N0YXRlbWVudC92MWdzdWJqZWN0gaJkbmFtZWlyZWNvcmRfaWRmZGlnZXN0oWZzaGEyNTZYILAhOBmMgxFjui0g/Undc5ai22HZx3HiAqvpnHmqPf5eaXByZWRpY2F0ZaNncGF5bG9hZKJhbgFlcGhhc2VmY3JlYXRlaXJlY29yZF9pZHgkYzU1OTJlNzUtZTgzOC00MjViLWJkMmMtNjlkODJkNjUzNDVhamVudHJ5X3R5cGVuUkVDT1JEX0NSRUFURURtcHJlZGljYXRlVHlwZXguaHR0cHM6Ly9hZ2xlZGdlci5haS9wcmVkaWNhdGVzL3JlY29yZC1zdGF0ZS92MVhgG8rhTtHWiXBpFBkIrAQ3NuytBBkqrq9SPKJpAKd7r4dKrUGfER79HUaJRw2jLjbXZF8k4vAfsrroxpDQRgWc39GPYhG2jEd8Zw6ECXy9L6Zad8FN6nAuh2L5da7EYkiu",
         "signingKeyId": "8d262497bd9831f7",
         "valid": true,
         "schemaBinding": "not_signed"
@@ -128,12 +128,12 @@
     },
     {
       "chainPosition": 2,
-      "createdAt": "2026-12-04T19:20:02.809Z",
-      "recordId": "3c22a7af-beac-499e-8249-bc0cd37a51f7",
-      "actorId": "83807fdd-922e-4cb9-ba8d-8573d60a9ffb",
+      "createdAt": "2026-12-05T14:54:46.734Z",
+      "recordId": "c5592e75-e838-425b-bd2c-69d82d65345a",
+      "actorId": "65de77c0-04f0-4d67-9f0b-1a30aef7b0cd",
       "actorRole": "admin",
-      "actorOwnerId": "8fb26573-4d18-41c4-b5fd-00899c9a620e",
-      "actorDisplayName": "Org-8fb26573",
+      "actorOwnerId": "be33c515-7dbb-4751-8711-abb93629a5e0",
+      "actorDisplayName": "Org-be33c515",
       "actorOwnerType": "org",
       "actorOidcIss": null,
       "actorOidcSub": null,
@@ -145,21 +145,21 @@
         "phase": "transition"
       },
       "integrity": {
-        "payloadHash": "a3f5e0a4030faa73ece3a312bf5de17ddee5602a33b0c82b52fbf960775e4098",
-        "previousHash": "2a0024db17865db5a77352cdb2f8acae16e41c1a2f1c04c48d1a32ddc972feba",
-        "coseSign1": "0oRY0KUBOCIDeBxhcHBsaWNhdGlvbi92bmQuaW4tdG90bytjYm9yBEiNJiSXvZgx9w+kAXZodHRwczovL2FnbGVkZ2VyLmxvY2FsAngkM2MyMmE3YWYtYmVhYy00OTllLTgyNDktYmMwY2QzN2E1MWY3BhprExJiOgABAAKjAVCDgH/dki5MubqNhXPWCp/7AmVhZG1pbgNQj7Jlc00YQcS1/QCJnJpiDjoAAQAAogECAlggKgAk2xeGXbWnc1LNsvisrhbkHBovHATEjRoy3cly/rqgWQEnpGVfdHlwZXgfaHR0cHM6Ly9pbi10b3RvLmlvL1N0YXRlbWVudC92MWdzdWJqZWN0gaJkbmFtZWlyZWNvcmRfaWRmZGlnZXN0oWZzaGEyNTZYIB8hhmzxqSVHZoFiG0DKNg8Gb62EzcpEFeUrnFbZkLO8aXByZWRpY2F0ZaNncGF5bG9hZKJhbgJlcGhhc2VqdHJhbnNpdGlvbmlyZWNvcmRfaWR4JDNjMjJhN2FmLWJlYWMtNDk5ZS04MjQ5LWJjMGNkMzdhNTFmN2plbnRyeV90eXBlc1JFQ09SRF9TVEFURV9DSEFOR0VtcHJlZGljYXRlVHlwZXguaHR0cHM6Ly9hZ2xlZGdlci5haS9wcmVkaWNhdGVzL3JlY29yZC1zdGF0ZS92MVhgcDPAqsgRVR+JL1ZZbP29fuGyb6rLmgT1/gJme2WY1eD8zILKf0kar/BNK1jY8EWEExyHZn/qEkE9Sz7T/9m3KK8C4qy+ke2azp2393x8cHe4sYAvbaFAzNAuThjzA5qj",
+        "payloadHash": "395e8291be17f44c1d1600a27211c11b7b25a8c1d2fca91595410279263312cc",
+        "previousHash": "47d3400d276d059d34bb370ebe45e3e5b18e8fbe74e6186fa589f33603dc2c98",
+        "coseSign1": "0oRY0KUBOCIDeBxhcHBsaWNhdGlvbi92bmQuaW4tdG90bytjYm9yBEiNJiSXvZgx9w+kAXZodHRwczovL2FnbGVkZ2VyLmxvY2FsAngkYzU1OTJlNzUtZTgzOC00MjViLWJkMmMtNjlkODJkNjUzNDVhBhprFCW2OgABAAKjAVBl3nfABPBNZ58LGjCu97DNAmVhZG1pbgNQvjPFFX27R1GHEau5Niml4DoAAQAAogECAlggR9NADSdtBZ00uzcOvkXj5bGOj7505hhvpYnzNgPcLJigWQEnpGVfdHlwZXgfaHR0cHM6Ly9pbi10b3RvLmlvL1N0YXRlbWVudC92MWdzdWJqZWN0gaJkbmFtZWlyZWNvcmRfaWRmZGlnZXN0oWZzaGEyNTZYILAhOBmMgxFjui0g/Undc5ai22HZx3HiAqvpnHmqPf5eaXByZWRpY2F0ZaNncGF5bG9hZKJhbgJlcGhhc2VqdHJhbnNpdGlvbmlyZWNvcmRfaWR4JGM1NTkyZTc1LWU4MzgtNDI1Yi1iZDJjLTY5ZDgyZDY1MzQ1YWplbnRyeV90eXBlc1JFQ09SRF9TVEFURV9DSEFOR0VtcHJlZGljYXRlVHlwZXguaHR0cHM6Ly9hZ2xlZGdlci5haS9wcmVkaWNhdGVzL3JlY29yZC1zdGF0ZS92MVhgYyHeDQLY96nyjBllQuXjrNlZ/F+6z5uDtKBzQJldyt1/vQy+mXQObjF9TpuWvB9uJANprKzrFZ3wHGEOy7zwACWGYN2jjsxjv1XA5IdYHFjrYMoYVvI+Ea2oMdmpoRYt",
         "signingKeyId": "8d262497bd9831f7",
         "valid": true
       }
     },
     {
       "chainPosition": 3,
-      "createdAt": "2026-12-04T19:20:02.816Z",
-      "recordId": "3c22a7af-beac-499e-8249-bc0cd37a51f7",
-      "actorId": "83807fdd-922e-4cb9-ba8d-8573d60a9ffb",
+      "createdAt": "2026-12-05T14:54:46.746Z",
+      "recordId": "c5592e75-e838-425b-bd2c-69d82d65345a",
+      "actorId": "65de77c0-04f0-4d67-9f0b-1a30aef7b0cd",
       "actorRole": "admin",
-      "actorOwnerId": "8fb26573-4d18-41c4-b5fd-00899c9a620e",
-      "actorDisplayName": "Org-8fb26573",
+      "actorOwnerId": "be33c515-7dbb-4751-8711-abb93629a5e0",
+      "actorDisplayName": "Org-be33c515",
       "actorOwnerType": "org",
       "actorOidcIss": null,
       "actorOidcSub": null,
@@ -171,9 +171,9 @@
         "phase": "completion"
       },
       "integrity": {
-        "payloadHash": "08b454afc846495cedea14dcddd8ac3c1a9cf92df32ec72131968307b61e9263",
-        "previousHash": "a3f5e0a4030faa73ece3a312bf5de17ddee5602a33b0c82b52fbf960775e4098",
-        "coseSign1": "0oRY0KUBOCIDeBxhcHBsaWNhdGlvbi92bmQuaW4tdG90bytjYm9yBEiNJiSXvZgx9w+kAXZodHRwczovL2FnbGVkZ2VyLmxvY2FsAngkM2MyMmE3YWYtYmVhYy00OTllLTgyNDktYmMwY2QzN2E1MWY3BhprExJiOgABAAKjAVCDgH/dki5MubqNhXPWCp/7AmVhZG1pbgNQj7Jlc00YQcS1/QCJnJpiDjoAAQAAogEDAlggo/XgpAMPqnPs46MSv13hfd7lYCozsMgrUvv5YHdeQJigWQEopGVfdHlwZXgfaHR0cHM6Ly9pbi10b3RvLmlvL1N0YXRlbWVudC92MWdzdWJqZWN0gaJkbmFtZWlyZWNvcmRfaWRmZGlnZXN0oWZzaGEyNTZYIB8hhmzxqSVHZoFiG0DKNg8Gb62EzcpEFeUrnFbZkLO8aXByZWRpY2F0ZaNncGF5bG9hZKJhbgNlcGhhc2VqY29tcGxldGlvbmlyZWNvcmRfaWR4JDNjMjJhN2FmLWJlYWMtNDk5ZS04MjQ5LWJjMGNkMzdhNTFmN2plbnRyeV90eXBldENPTVBMRVRJT05fU1VCTUlUVEVEbXByZWRpY2F0ZVR5cGV4Lmh0dHBzOi8vYWdsZWRnZXIuYWkvcHJlZGljYXRlcy9yZWNvcmQtc3RhdGUvdjFYYMRfuu252inQcYSsjvYAy8Pt3uHdFTd1xNHTcnAWGdx5/pwPjvahfApb2iyME7aPuWShD9XKPNg8yuwUsK0MoVy8F/EJ3+QuOZoY1ap+baEH1G1ROpn40bxp8QhjwEk4Yw==",
+        "payloadHash": "e08713882d27cdc958aa27d2e8ad1488073d8d654d0b19c8520df0d7062b4610",
+        "previousHash": "395e8291be17f44c1d1600a27211c11b7b25a8c1d2fca91595410279263312cc",
+        "coseSign1": "0oRY0KUBOCIDeBxhcHBsaWNhdGlvbi92bmQuaW4tdG90bytjYm9yBEiNJiSXvZgx9w+kAXZodHRwczovL2FnbGVkZ2VyLmxvY2FsAngkYzU1OTJlNzUtZTgzOC00MjViLWJkMmMtNjlkODJkNjUzNDVhBhprFCW2OgABAAKjAVBl3nfABPBNZ58LGjCu97DNAmVhZG1pbgNQvjPFFX27R1GHEau5Niml4DoAAQAAogEDAlggOV6Ckb4X9EwdFgCichHBG3slqMHS/KkVlUECeSYzEsygWQEopGVfdHlwZXgfaHR0cHM6Ly9pbi10b3RvLmlvL1N0YXRlbWVudC92MWdzdWJqZWN0gaJkbmFtZWlyZWNvcmRfaWRmZGlnZXN0oWZzaGEyNTZYILAhOBmMgxFjui0g/Undc5ai22HZx3HiAqvpnHmqPf5eaXByZWRpY2F0ZaNncGF5bG9hZKJhbgNlcGhhc2VqY29tcGxldGlvbmlyZWNvcmRfaWR4JGM1NTkyZTc1LWU4MzgtNDI1Yi1iZDJjLTY5ZDgyZDY1MzQ1YWplbnRyeV90eXBldENPTVBMRVRJT05fU1VCTUlUVEVEbXByZWRpY2F0ZVR5cGV4Lmh0dHBzOi8vYWdsZWRnZXIuYWkvcHJlZGljYXRlcy9yZWNvcmQtc3RhdGUvdjFYYGQgBMGeKVQ2GbdA1s9Xg7CNiYzlAULC3Qw473ckGUl8UJ1b1mkovi8MNWK2+uFD1GyyDo1xvf2k0y+HTr79gUwZywsqJEs6g27+AxVjAUHW509JivybmiQxy6TJ6RDC9g==",
         "signingKeyId": "8d262497bd9831f7",
         "valid": true
       }

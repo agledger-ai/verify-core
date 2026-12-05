@@ -384,6 +384,8 @@ describe('anchor failure order (SPEC.md): an acknowledgement that does not verif
   const CORPUS = join(import.meta.dirname, '..', '..', 'testdata', 'conformance');
   const load = (rel: string): unknown => JSON.parse(readFileSync(join(CORPUS, rel), 'utf8'));
   const PIN = 'sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8';
+  // The chain is the vector's own record, so the test holds across corpus cuts.
+  const chainOf = (dir: string): string => (load(`${dir}/export.json`) as RecordAuditExportInput).exportMetadata.recordId;
   const anchorDocs = (dirs: string[], chain: string): AnchorDocumentInput[] => dirs.map((d) => ({
     source: `${d}/4.json`,
     document: load(`${d}/vault-anchors/default/${chain}/4.json`),
@@ -393,14 +395,14 @@ describe('anchor failure order (SPEC.md): an acknowledgement that does not verif
   it('reports an acknowledgement that does not verify before the cut it claimed to cover', () => {
     const r = verifyAuditExport(load('anchor/cut-acknowledgement-signature-invalid/export.json') as RecordAuditExportInput, {
       trustAnchors: [PIN],
-      anchorDocuments: anchorDocs(['anchor/cut-acknowledgement-signature-invalid/bucket'], '01a24280-1588-71f8-bd78-a3f24fc6be28'),
+      anchorDocuments: anchorDocs(['anchor/cut-acknowledgement-signature-invalid/bucket'], chainOf('anchor/cut-acknowledgement-signature-invalid')),
     });
     expect(r.brokenAt).toMatchObject({ code: 'REWIND_ACKNOWLEDGEMENT_INVALID', position: 0 });
     expect(r.anchors.verdicts[0]).toMatchObject({ kind: 'disagree', code: 'ANCHOR_CHAIN_CUT', position: 4 });
   });
 
   it('reads the fork vector\'s first document alone as a rewrite, and both as a fork', () => {
-    const chain = '01a24280-104a-7a63-b42d-942a2ef95362';
+    const chain = chainOf('anchor/fork');
     const exp = (): RecordAuditExportInput => load('anchor/fork/export.json') as RecordAuditExportInput;
     const one = verifyAuditExport(exp(), { trustAnchors: [PIN], anchorDocuments: anchorDocs(['anchor/fork/bucket-a'], chain) });
     expect(one.brokenAt).toMatchObject({ code: 'ANCHOR_CHAIN_REWRITTEN', position: 4 });

@@ -1,9 +1,9 @@
 {
   "subject": "ack",
   "kind": "dispute",
-  "recordId": "fc237a01-db4f-4516-bfa4-77a4d07aed93",
+  "recordId": "741009f9-32aa-4178-8247-dd74700f3249",
   "value": "opened-changed",
-  "serverTimestamp": "2026-12-04T19:20:09.565Z",
-  "serverSignature": "AUmoUXuHyzpeov6EHpDQ3wS2nZb2HIFyAAXVzG4udaxKVZllgNm_DOem8LLKlTH1E_Vux3_jr5XIO2qckLfq6vijcAYR36-THqetn9Me5rW71FUw1nfAVDFXexyhyR3J",
+  "serverTimestamp": "2026-12-05T14:54:53.292Z",
+  "serverSignature": "7iuhlij_GuYuOMntxiFsl1J3aRL8Hmc-AB8ccx3pSQQS8ZhfOrH7zFIl7sPMM8QLK54O_bVQe65OjPjddQxGG51MPaCXAa-bsBeH4uV03EafqqigOB31_GUdH_Dcxzo5",
   "signerPublicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEN+D50sENaA7lkCdiHV+AuyTQtDr127igDi2X1PVkgbMwDrZzCpU+4jL1zcoxUHqfTHLBvqdJ1XzMmY+vmts5noMz/JgxfaweCGI9IkrcxStlwlQ9GG6EaWeUz30C/wAP"
 }

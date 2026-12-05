@@ -1,7 +1,7 @@
 {
-  "id": "01a24280-0567-7d97-b908-3420362afa55",
-  "recordId": "01a24280-0533-7a98-9934-3d91708d822b",
-  "orgId": "f62d7bb8-6ee3-43c9-8002-9ba4b0742e87",
+  "id": "01a246b3-830d-7a54-8a12-6a2f91ae85e9",
+  "recordId": "01a246b3-82e3-7314-9620-2a792bb94ff5",
+  "orgId": "b5b5b598-eda7-4666-952c-a26664ef4141",
   "recordType": "input_data_quality",
   "attestation": {
     "review_date": "2026-09-01",
@@ -12,11 +12,11 @@
     "data_reviewed": false
   },
   "attestedBy": "dpo@corpus.example",
-  "attestedAt": "2026-12-04T19:20:15.975Z",
-  "createdAt": "2026-12-04T19:20:15.974Z",
+  "attestedAt": "2026-12-05T14:54:59.341Z",
+  "createdAt": "2026-12-05T14:54:59.340Z",
   "recordRead": {
     "leafIndex": 0,
-    "leafHash": "e47f0166b9532ff5e326c2679780cf08367ddf9d8064f8e3f8ede56d9a37cbc8",
+    "leafHash": "7ed2649080a95618e1898ebc653e366c6c6fc4e30b9a1dabcb396ecf42f597a1",
     "signedCheckpointRef": null
   }
 }

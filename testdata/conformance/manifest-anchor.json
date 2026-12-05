@@ -2,7 +2,7 @@
   "description": "ANCHOR-kind conformance vectors: each is a record export (GET /v1/records/{id}/audit-export) beside the checkpoint anchor documents the AGLedger Server wrote to its anchor bucket for that chain. SPEC.md gives the comparison.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "generatedAt": "2026-12-05T14:55:06.012Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
     "serverVersion": "4.0.0",
@@ -15,8 +15,8 @@
       "export": "anchor/agree/export.json",
       "anchorDocuments": [
         {
-          "file": "anchor/agree/bucket/vault-anchors/default/01a24280-0661-7880-9471-de73adf0ce0b/4.json",
-          "objectKey": "vault-anchors/default/01a24280-0661-7880-9471-de73adf0ce0b/4.json"
+          "file": "anchor/agree/bucket/vault-anchors/default/01a246b3-8421-7d4d-8c4f-70fd64b5631e/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-8421-7d4d-8c4f-70fd64b5631e/4.json"
         }
       ],
       "options": {
@@ -37,8 +37,8 @@
       "export": "anchor/cut/export.json",
       "anchorDocuments": [
         {
-          "file": "anchor/cut/bucket/vault-anchors/default/01a24280-0b63-7c25-bdfd-3a75edc6dbc0/4.json",
-          "objectKey": "vault-anchors/default/01a24280-0b63-7c25-bdfd-3a75edc6dbc0/4.json"
+          "file": "anchor/cut/bucket/vault-anchors/default/01a246b3-892a-79a1-a0a9-095e644e01b3/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-892a-79a1-a0a9-095e644e01b3/4.json"
         }
       ],
       "options": {
@@ -60,8 +60,8 @@
       "export": "anchor/rewritten/export.json",
       "anchorDocuments": [
         {
-          "file": "anchor/rewritten/bucket/vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json",
-          "objectKey": "vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json"
+          "file": "anchor/rewritten/bucket/vault-anchors/default/01a246b3-8e19-7c9e-b637-9bb2986f3e48/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-8e19-7c9e-b637-9bb2986f3e48/4.json"
         }
       ],
       "options": {
@@ -83,12 +83,12 @@
       "export": "anchor/fork/export.json",
       "anchorDocuments": [
         {
-          "file": "anchor/fork/bucket-a/vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json",
-          "objectKey": "vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json"
+          "file": "anchor/fork/bucket-a/vault-anchors/default/01a246b3-8e19-7c9e-b637-9bb2986f3e48/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-8e19-7c9e-b637-9bb2986f3e48/4.json"
         },
         {
-          "file": "anchor/fork/bucket-b/vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json",
-          "objectKey": "vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json"
+          "file": "anchor/fork/bucket-b/vault-anchors/default/01a246b3-8e19-7c9e-b637-9bb2986f3e48/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-8e19-7c9e-b637-9bb2986f3e48/4.json"
         }
       ],
       "options": {
@@ -110,8 +110,8 @@
       "export": "anchor/cut-acknowledged/export.json",
       "anchorDocuments": [
         {
-          "file": "anchor/cut-acknowledged/bucket/vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json",
-          "objectKey": "vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json"
+          "file": "anchor/cut-acknowledged/bucket/vault-anchors/default/01a246b3-9363-7795-a751-41341952b16b/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-9363-7795-a751-41341952b16b/4.json"
         }
       ],
       "options": {
@@ -132,8 +132,8 @@
       "export": "anchor/cut-acknowledgement-removed/export.json",
       "anchorDocuments": [
         {
-          "file": "anchor/cut-acknowledgement-removed/bucket/vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json",
-          "objectKey": "vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json"
+          "file": "anchor/cut-acknowledgement-removed/bucket/vault-anchors/default/01a246b3-9363-7795-a751-41341952b16b/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-9363-7795-a751-41341952b16b/4.json"
         }
       ],
       "options": {
@@ -155,8 +155,8 @@
       "export": "anchor/cut-acknowledgement-signature-invalid/export.json",
       "anchorDocuments": [
         {
-          "file": "anchor/cut-acknowledgement-signature-invalid/bucket/vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json",
-          "objectKey": "vault-anchors/default/01a24280-1588-71f8-bd78-a3f24fc6be28/4.json"
+          "file": "anchor/cut-acknowledgement-signature-invalid/bucket/vault-anchors/default/01a246b3-9363-7795-a751-41341952b16b/4.json",
+          "objectKey": "vault-anchors/default/01a246b3-9363-7795-a751-41341952b16b/4.json"
         }
       ],
       "options": {

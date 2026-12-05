@@ -2,7 +2,7 @@
   "description": "FEDERATION-kind conformance vectors for the federation checks of @agledger/verify-core and @agledger/verify. Each is a JSON document (a sealed peer message, a federation key history, a signed ack or a co-sign counter-signature) produced by the AGLedger Server, then tamper-transformed where it is a fail vector; SPEC.md says what each subject holds and how it is checked.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "generatedAt": "2026-12-05T14:55:06.012Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
     "serverVersion": "4.0.0",

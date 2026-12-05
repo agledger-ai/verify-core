@@ -2,7 +2,7 @@
   "description": "ATTESTATION-kind conformance vectors: each is a record export holding a COMPLIANCE_ATTESTATION entry beside the GET /v1/records/{id}/compliance-records/{complianceRecordId} response whose `attestation` the entry's signed contentHash covers.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "generatedAt": "2026-12-05T14:55:06.012Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
     "serverVersion": "4.0.0",

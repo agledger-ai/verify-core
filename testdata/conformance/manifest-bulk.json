@@ -2,7 +2,7 @@
   "description": "BULK-kind conformance vectors: each is a walk of GET /v1/audit-vault/export, one file per page as the AGLedger Server served it (JSON or NDJSON), then tamper-transformed where it is a fail vector. SPEC.md says how a walk is read.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-12-04T19:20:22.513Z",
+  "generatedAt": "2026-12-05T14:55:06.012Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
     "serverVersion": "4.0.0",
@@ -21,19 +21,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
@@ -64,19 +64,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
@@ -104,19 +104,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 5,
           "lastPosition": 6,
           "entries": 2
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 5,
           "lastPosition": 6,
           "entries": 2
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 5,
           "lastPosition": 6,
           "entries": 2
@@ -144,19 +144,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 4,
           "entries": 4
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 4,
           "entries": 4
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 4,
           "entries": 4
@@ -186,19 +186,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
@@ -207,7 +207,7 @@
       "expect": "fail",
       "failureCode": "CHAIN_SIGNATURE_INVALID",
       "brokenAt": 2,
-      "brokenChain": "01a24280-0138-7a0d-b044-99b3b68872a5",
+      "brokenChain": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
       "options": {
         "trustAnchors": [
           "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
@@ -230,19 +230,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
@@ -251,7 +251,7 @@
       "expect": "fail",
       "failureCode": "CHAIN_HASH_MISMATCH",
       "brokenAt": 2,
-      "brokenChain": "01a24280-0138-7a0d-b044-99b3b68872a5",
+      "brokenChain": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
       "options": {
         "trustAnchors": [
           "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
@@ -274,19 +274,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 5
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
@@ -295,7 +295,7 @@
       "expect": "fail",
       "failureCode": "CHAIN_POSITION_GAP",
       "brokenAt": 3,
-      "brokenChain": "01a24280-0138-7a0d-b044-99b3b68872a5",
+      "brokenChain": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
       "options": {
         "trustAnchors": [
           "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
@@ -320,19 +320,19 @@
           "entries": 1
         },
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
@@ -361,19 +361,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 7,
           "entries": 7
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 7,
           "entries": 7
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 7,
           "entries": 7
@@ -401,19 +401,19 @@
       ],
       "expectChains": [
         {
-          "chainKey": "01a24280-00de-78c4-ab80-4256b8e6885b",
+          "chainKey": "01a246b3-7e09-7472-943a-c3286824a38c",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0138-7a0d-b044-99b3b68872a5",
+          "chainKey": "01a246b3-7e5b-7f1b-b3d3-bedb87a141c5",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
         },
         {
-          "chainKey": "01a24280-0170-759f-851e-434eb6ddc26d",
+          "chainKey": "01a246b3-7e8c-7e01-8430-7faeb4b60fed",
           "firstPosition": 1,
           "lastPosition": 6,
           "entries": 6
@@ -440,7 +440,7 @@
       ],
       "expectChains": [
         {
-          "chainKey": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+          "chainKey": "ef3d62dd-703a-4251-a0aa-22cec1846326",
           "firstPosition": 1,
           "lastPosition": 4,
           "entries": 4
@@ -468,7 +468,7 @@
       ],
       "expectChains": [
         {
-          "chainKey": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+          "chainKey": "ef3d62dd-703a-4251-a0aa-22cec1846326",
           "firstPosition": 1,
           "lastPosition": 4,
           "entries": 4
@@ -495,7 +495,7 @@
       ],
       "expectChains": [
         {
-          "chainKey": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+          "chainKey": "ef3d62dd-703a-4251-a0aa-22cec1846326",
           "firstPosition": 1,
           "lastPosition": 4,
           "entries": 4
@@ -504,7 +504,7 @@
       "expect": "fail",
       "failureCode": "BATCH_UNATTESTED",
       "brokenAt": 4,
-      "brokenChain": "173f666a-6a0d-4af3-b93f-0f4014efbd2e",
+      "brokenChain": "ef3d62dd-703a-4251-a0aa-22cec1846326",
       "options": {
         "trustAnchors": [
           "sha256:607cffcecf2e74be096f0fa277074e1d63a6cbffa05de53d8ed6d28c6a345fd8"
