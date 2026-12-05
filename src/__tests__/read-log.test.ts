@@ -4,6 +4,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   orgReadDocumentKind,
+  READ_LOG_STAMP_SKEW_SECONDS,
   verifyOrgReadCheckpoint,
   verifyOrgReadLog,
   verifyOrgReadProof,
@@ -73,13 +74,6 @@ describe('the read log a Server served', () => {
 
 describe('every frozen dump vector with a read log, walked as documents', () => {
   const manifest = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'manifest-dump.json'), 'utf8')) as { vectors: Array<{ file: string; expect: string; failureCode?: string; options?: { trustAnchors?: string[] } }> };
-  const TIME_MOVED = new Set([
-    'tenant-read-leaf-key-not-yet-active',
-    'tenant-checkpoint-key-not-yet-active',
-    'tenant-checkpoint-key-expired',
-    'valid-tenant-checkpoint-at-retirement',
-    'tenant-checkpoint-signature-invalid-outside-window',
-  ]);
   const vectors = manifest.vectors.filter((v) => /^dump\/(valid|tenant-|valid-tenant-)/.test(v.file) && !/distrust|identity|history/.test(v.file));
   it.each(vectors.map((v) => [v.file, v] as const))('%s', (_name, v) => {
     const vector = v.file.slice('dump/'.length);
@@ -90,13 +84,10 @@ describe('every frozen dump vector with a read log, walked as documents', () => 
       return; // no read log in this vector
     }
     const r = verifyOrgReadLog(log.dumpRows, log.checkpoints, { publicKeys: log.keys, ...(v.options?.trustAnchors !== undefined ? { trustAnchors: v.options.trustAnchors } : {}) });
-    if (TIME_MOVED.has(vector)) {
-      // The vector moves the row's time off the time its envelope signs; the
-      // API serves that time beside the envelope, so the reader holds it to
-      // the signed iat first.
-      expect(r.findings.map((f) => f.code)).toEqual([expect.stringMatching(/^TENANT_(READ|CHECKPOINT)_CLAIM_MISMATCH$/)]);
-      expect(r.findings[0]?.detail).toContain('signed iat');
-    } else if (v.expect === 'pass') {
+    // A vector that moves a row's time off the second its envelope signs
+    // reads as the dump verifier reads it: the stamp is held to the signed iat
+    // only within the clock skew, and the key window is placed at the stamp.
+    if (v.expect === 'pass') {
       expect(r.findings).toEqual([]);
     } else if ((v.failureCode ?? '').startsWith('TENANT_')) {
       expect(r.findings.map((f) => f.code)).toContain(v.failureCode);
@@ -140,6 +131,16 @@ describe('a tree head', () => {
       const r = verifyOrgReadCheckpoint({ ...t.checkpoint, ...edit } as OrgReadCheckpointInput, opts);
       expect(r.brokenAt?.code).toBe('TENANT_CHECKPOINT_CLAIM_MISMATCH');
     }
+  });
+
+  it('holds checkpointAt to be no more than the clock skew before the signed iat, and takes one written seconds after it', () => {
+    const t = testLog();
+    const opts = { publicKeys: t.keys, trustAnchors: [t.pin] };
+    const at = (seconds: number): string => new Date(Date.parse(t.checkpoint.checkpointAt) + seconds * 1000).toISOString();
+    expect(verifyOrgReadCheckpoint({ ...t.checkpoint, checkpointAt: at(3) }, opts).verdict).toBe('trusted');
+    const backdated = verifyOrgReadCheckpoint({ ...t.checkpoint, checkpointAt: at(-READ_LOG_STAMP_SKEW_SECONDS - 1) }, opts);
+    expect(backdated.brokenAt?.code).toBe('TENANT_CHECKPOINT_CLAIM_MISMATCH');
+    expect(backdated.brokenAt?.detail).toContain('the served checkpointAt');
   });
 
   it('fails outside its key window, at the signed time', () => {
@@ -309,6 +310,15 @@ describe('an inclusion proof', () => {
       const r = verifyOrgReadProof(proofOf(t.hashes, 1), t.checkpoint, { ...t.rows[1]!, ...edit }, opts);
       expect(r.brokenAt?.code).toBe('TENANT_READ_CLAIM_MISMATCH');
     }
+    // read_at is stamped when the row is written, after the claim was signed:
+    // seconds later reads as the whole dump reads it; earlier than the signed
+    // iat by more than the clock skew does not.
+    const at = (row: { read_at: string }, seconds: number): string => new Date(Date.parse(row.read_at) + seconds * 1000).toISOString();
+    expect(verifyOrgReadProof(proofOf(t.hashes, 1), t.checkpoint, { ...t.rows[1]!, read_at: at(t.rows[1]!, 4) }, opts).verdict).toBe('trusted');
+    expect(verifyOrgReadProof(proofOf(t.hashes, 1), t.checkpoint, { ...t.rows[1]!, read_at: at(t.rows[1]!, -READ_LOG_STAMP_SKEW_SECONDS) }, opts).verdict).toBe('trusted');
+    const backdated = verifyOrgReadProof(proofOf(t.hashes, 1), t.checkpoint, { ...t.rows[1]!, read_at: at(t.rows[1]!, -READ_LOG_STAMP_SKEW_SECONDS - 1) }, opts);
+    expect(backdated.brokenAt?.code).toBe('TENANT_READ_CLAIM_MISMATCH');
+    expect(backdated.brokenAt?.detail).toMatch(/the served read_at \S+ is more than 300 seconds before the signed iat \d+ \(\S+\), and the Server stamps it when it writes the row, after it signs the claim\.$/);
     const oidc = verifyOrgReadProof(proofOf(t.hashes, 1), t.checkpoint, { ...t.rows[1]!, actor_oidc_iss: 'https://idp.example', actor_oidc_sub: 'someone' }, opts);
     expect(oidc.brokenAt?.code).toBe('TENANT_READ_OIDC_MISMATCH');
   });

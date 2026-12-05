@@ -24,7 +24,7 @@
 import { suppliedKeyContext, type SuppliedKeyContext, type VerifyExportOptions } from './audit-export.js';
 import type { VerificationKey } from './chain.js';
 import { placeInKeyWindow, writtenWhileSigning } from './chain.js';
-import { VAULT_CHECKPOINT_PREDICATE_TYPE } from './anchors.js';
+import { KEY_WINDOW_CLOCK_SKEW_SECONDS, VAULT_CHECKPOINT_PREDICATE_TYPE } from './anchors.js';
 import { decodeSignedClaim, UNSIGNED_KID, uuidSubjectDigest, type SignedClaim } from './claim.js';
 import type { FailureCode } from './failures.js';
 import { rfc3339Ms } from './instant.js';
@@ -260,7 +260,14 @@ export interface OrgReadLeafReport {
    * not the envelope. `proof`: no leaf was given; the proof's own leafHash.
    */
   source: 'envelope' | 'entry' | 'proof';
-  /** The leaf's own signature, when its envelope was given; `not_checked` otherwise. */
+  /**
+   * The leaf's own signature, when its envelope was given: `failed` when it
+   * was computed and does not verify, or verifies outside its key's window;
+   * `not_checked` when no envelope was given, this host cannot compute it, or
+   * the leaf failed before it was reached (its bytes do not hash to its leaf
+   * hash, its claim does not match its row, or its key is not given or not
+   * anchored).
+   */
   signature: 'verified' | 'unsigned' | 'failed' | 'not_checked';
   /** True when the leaf's columns were held to its signed claim (an envelope was given). */
   fieldsBound: boolean;
@@ -394,10 +401,29 @@ function cosignerRegistry(fn: string, given: VerifyOrgReadOptions['cosignerKeys'
   return out;
 }
 
-/** The time a whole-seconds iat names, as the floor of an RFC 3339 instant. */
-function iatOf(instant: unknown): number | null {
-  const ms = typeof instant === 'string' ? rfc3339Ms(instant) : Number.NaN;
-  return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
+/**
+ * How far before the signed iat the time the Server stamps on a read-log row
+ * (`read_at`, `checkpoint_at`) may fall: the same clock skew a key window
+ * allows. The Server signs the claim at its own clock and the database stamps
+ * the column when it writes the row, after it signed (a batch read signs
+ * every leaf before it writes any), so the stamp may run seconds past the
+ * iat and is never earlier, beyond the two clocks' skew.
+ */
+export const READ_LOG_STAMP_SKEW_SECONDS = KEY_WINDOW_CLOCK_SKEW_SECONDS;
+
+/**
+ * Hold the time the Server stamped on a read-log row (`read_at` of a leaf,
+ * `checkpointAt` of a tree head) to the claim's signed iat: the stamp is not
+ * earlier than the iat by more than {@link READ_LOG_STAMP_SKEW_SECONDS}. The
+ * reason it is not held, or null. The dump verifier holds a dump's rows to the
+ * same rule.
+ */
+export function readLogStampDisagreement(field: string, signedIat: unknown, stamped: unknown): string | null {
+  const ms = typeof stamped === 'string' ? rfc3339Ms(stamped) : Number.NaN;
+  if (Number.isNaN(ms)) return `the served ${field} ${JSON.stringify(stamped ?? null)} is not an RFC 3339 instant`;
+  if (typeof signedIat !== 'number' || !Number.isSafeInteger(signedIat)) return `the signed iat ${JSON.stringify(signedIat ?? null)} is not a whole number of seconds`;
+  if (Math.floor(ms / 1000) >= signedIat - READ_LOG_STAMP_SKEW_SECONDS) return null;
+  return `the served ${field} ${String(stamped)} is more than ${READ_LOG_STAMP_SKEW_SECONDS} seconds before the signed iat ${signedIat} (${new Date(signedIat * 1000).toISOString()}), and the Server stamps it when it writes the row, after it signs the claim`;
 }
 
 function firstDisagreement(fields: Array<[string, unknown, unknown]>): string | null {
@@ -550,8 +576,7 @@ function judgeCheckpoint(cp: Record<string, unknown>, ctx: Context, label: strin
         ['kid', claim.kid, signingKeyId ?? UNSIGNED_KID],
         ['sub (the log)', claim.sub, cp['logId']],
         ['sub (the org)', claim.sub, orgId],
-        ['iat', claim.iat, iatOf(cp['checkpointAt'])],
-      ]);
+      ]) ?? readLogStampDisagreement('checkpointAt', claim.iat, cp['checkpointAt']);
   if (disagreement !== null) return fail('TENANT_CHECKPOINT_CLAIM_MISMATCH', `the tree head's claim does not match its fields: ${disagreement}.`);
   const cosign = judgeCosignature(cp, envelope, ctx);
   const withCosign = (j: CheckpointJudgement): CheckpointJudgement => ({
@@ -577,7 +602,7 @@ function judgeCheckpoint(cp: Record<string, unknown>, ctx: Context, label: strin
   }
   // In the order the Server's scan and the dump verifier judge a signed row:
   // a signature that fails on its own bytes, then the key's window at the
-  // time served beside it (held above to the signed iat, to the second),
+  // time served beside it (held above to the signed iat),
   // and only then a signature this host could not compute.
   const outcome = verifyCoseSign1(envelope, key.spkiBase64);
   if (outcome !== 'ok' && outcome !== 'unsupported-key-algorithm') {
@@ -657,12 +682,17 @@ interface LeafJudgement {
  * reader key, org and time), the signature and its key's window at the
  * row's time, and the signed reader against the row's OIDC columns.
  */
+/** A leaf failed with one of these had its signature computed, and it did not hold. */
+const SIGNATURE_FAILED: ReadonlySet<FailureCode> = new Set<FailureCode>(['TENANT_READ_SIGNATURE_INVALID', 'TENANT_READ_KEY_NOT_YET_ACTIVE', 'TENANT_READ_KEY_EXPIRED']);
+
 function judgeLeafEnvelope(leaf: LeafView, previousHash: string | null | undefined, ctx: Context, mustSign: { signedBefore: boolean }): LeafJudgement {
   const row = leaf.row as Record<string, unknown>;
   const i = leaf.index ?? 0;
   const label = `${leaf.source} (leaf ${i})`;
+  // `failed` only once the signature was computed: a leaf whose bytes, claim
+  // or key fail first never reaches it, and its signature is `not_checked`.
   const fail = (code: FailureCode, detail: string, uncomputable = 0): LeafJudgement => ({
-    signature: code === UNSUPPORTED ? 'not_checked' : 'failed',
+    signature: SIGNATURE_FAILED.has(code) ? 'failed' : 'not_checked',
     finding: { code, detail: `${label}: ${detail}`, leafIndex: i },
     anchored: 0,
     uncomputable,
@@ -690,8 +720,7 @@ function judgeLeafEnvelope(leaf: LeafView, previousHash: string | null | undefin
         ['reader_key_id', claim.predicate['reader_key_id'], readerKeyId],
         ['actor key_id', actor?.key_id, callerKeyId],
         ['actor owner_id (the org)', actor?.owner_id, typeof row['org_id'] === 'string' ? row['org_id'].toLowerCase() : row['org_id']],
-        ['iat', claim.iat, iatOf(row['read_at'])],
-      ]);
+      ]) ?? readLogStampDisagreement('read_at', claim.iat, row['read_at']);
   if (disagreement !== null) return fail('TENANT_READ_CLAIM_MISMATCH', `the leaf's claim does not match its row: ${disagreement}.`);
   const signed = claim as SignedClaim;
   const oidcGiven = row['actor_oidc_iss'] !== undefined || row['actor_oidc_sub'] !== undefined;
@@ -724,7 +753,7 @@ function judgeLeafEnvelope(leaf: LeafView, previousHash: string | null | undefin
     if (outcome === 'unsupported-key-algorithm') return fail(UNSUPPORTED, `the leaf's signature could NOT BE CHECKED: key ${key.keyId} commits to an algorithm this host cannot compute.`, 1);
     judged = { signature: 'verified', anchored: 1, uncomputable: 0 };
   }
-  if (oidc !== null) return fail('TENANT_READ_OIDC_MISMATCH', oidc);
+  if (oidc !== null) return { ...judged, finding: { code: 'TENANT_READ_OIDC_MISMATCH', detail: `${label}: ${oidc}`, leafIndex: i }, anchored: 0 };
   return judged;
 }
 
@@ -805,7 +834,8 @@ function asCheckpoint(fn: string, value: unknown, what = 'checkpoint'): Record<s
  * size, root, org, log, kid, time), its signature must verify under the key
  * `publicKeys` gives for its `signingKeyId` (walked from `trustAnchors` when
  * given, `distrustedKeys` applied), inside that key's window at its
- * `checkpointAt`, which the claim binds to the signed iat to the second. A
+ * `checkpointAt`, which is not earlier than the signed iat beyond the clock
+ * skew {@link READ_LOG_STAMP_SKEW_SECONDS} allows. A
  * witness co-signature is verified under `cosignerKeys`.
  *
  * Throws `TypeError` when the input is not a checkpoint document, and on a
