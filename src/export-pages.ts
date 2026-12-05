@@ -512,12 +512,12 @@ export function requestCursor(page: Record<string, unknown>): string | null | un
 function cursorOrder(pages: ReadonlyArray<Record<string, unknown>>): number[] | null {
   const cursors = pages.map(requestCursor);
   if (pages.length === 0 || cursors.some((c) => c === undefined)) return null;
-  const start = cursors.findIndex((c) => c === null);
+  const start = cursors.indexOf(null);
   if (start === -1 || cursors.lastIndexOf(null) !== start) return null;
   const out = [start];
   const used = new Set(out);
   while (out.length < pages.length) {
-    const next = pages[out[out.length - 1] as number]?.['nextCursor'];
+    const next = pages[out.at(-1) ?? -1]?.['nextCursor'];
     if (typeof next !== 'string') return null;
     // A held-back page hands back the cursor it was sent, so the next page
     // may carry the same cursor as the one before: take the first unused.
