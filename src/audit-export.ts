@@ -42,7 +42,9 @@ import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 import { buildBatchHeadRegistry, type BatchHeadInput } from './batch-head.js';
 import { planHistorySeals, type HistorySealInput, type HistorySealProofInput } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
-import type { AcknowledgementReport, AnchorDocumentInput } from './anchors.js';
+import { verifyRewindAcknowledgements, type AcknowledgementReport, type AnchorDocumentInput } from './anchors.js';
+import { readAcknowledgementSources, type AcknowledgementSource } from './acknowledgements.js';
+import { decodeSignedClaim } from './claim.js';
 import { readComplianceRecords, verifyAttestations, type AttestationReport, type ComplianceRecordInput } from './attestation.js';
 import { verifyCheckpointCoverage, verifyExportAnchors, type CheckpointCoverageReport, type ExportAnchorsReport, type ExportAnchorsWalkView } from './export-anchors.js';
 import { judgeListedCheckpoints, type ChainHeldTo, type ListedCheckpointView, type VaultCheckpointRow } from './walk-checkpoints.js';
@@ -392,6 +394,56 @@ export interface VerifyExportOptions {
    * (`attestation_bodies`). Anything else throws `TypeError`.
    */
   complianceRecords?: ComplianceRecordInput | ReadonlyArray<ComplianceRecordInput> | { data: ReadonlyArray<ComplianceRecordInput> };
+  /**
+   * When the caller read the export (RFC 3339). Anchors are judged through
+   * it, less one second, in place of the export's own
+   * `checkpointEvidence.anchorsJudgedThroughIat`, which is unsigned. An
+   * anchor whose checkpoint verifies and signs a position above the last
+   * entry held is set aside as signed after the read only on a read time the
+   * caller gave: on the export's own word, or with none, it holds the verdict
+   * at best `unanchored` (`capped`). A time earlier than the signed `iat` of
+   * an entry or of the embedded checkpoint the export holds throws
+   * `TypeError` naming the entry: the export was read after it was signed.
+   * Batched entries with no proof are still dated by `exportMetadata.exportDate`.
+   */
+  exportDate?: string;
+  /**
+   * Acknowledgements of lost history the export does not carry, each a parsed
+   * document: a record export (read at
+   * `exportMetadata.checkpointEvidence.acknowledgedRewinds`), a page of a bulk
+   * export walk under a platform key (the RESTORE_EPOCH rows of its
+   * platform-ops chain), or `acknowledgedRewinds` items. Each is verified
+   * from its own envelope as the export's own are, and only its signed
+   * `coveredFindings` are read; `suppliedAcknowledgements` reports each. One
+   * that fails reads REWIND_ACKNOWLEDGEMENT_INVALID and covers nothing. A
+   * `GET /v1/admin/vault/rewind` response carries no signed envelope, and any
+   * other shape, throws `TypeError`.
+   */
+  acknowledgements?: ReadonlyArray<AcknowledgementSource>;
+}
+
+/**
+ * Why a result that would read `trusted` reads `unanchored`.
+ * - `read_time_not_given`: an anchor or a listed checkpoint above the last
+ *   entry held was set aside on the artifact's own unsigned read time, or on
+ *   none; the caller's read time (`exportDate`) decides it.
+ * - `walk_not_read_to_end`: an export walk whose pages do not end at a null
+ *   nextCursor, or show a page missing (`walk.incomplete`).
+ * - `chain_set_undecided`: a listed checkpoint or an anchor of a chain the
+ *   walk holds no entry of could not be placed inside or outside the walk's
+ *   query (`chainSet`).
+ */
+export type VerdictCapReason = 'read_time_not_given' | 'walk_not_read_to_end' | 'chain_set_undecided';
+
+/** One reason a result reads at best `unanchored`, with the sentence to show. */
+export interface VerdictCap {
+  reason: VerdictCapReason;
+  detail: string;
+}
+
+/** A verdict held at best `unanchored` when any cap applies. */
+export function capVerdict(verdict: Verdict, caps: readonly VerdictCap[]): Verdict {
+  return verdict === 'trusted' && caps.length > 0 ? 'unanchored' : verdict;
 }
 
 export interface EntryVerificationResult {
@@ -539,6 +591,13 @@ export interface VerifyExportResult {
   acknowledgedRewinds: AcknowledgementReport;
   /** The supplied anchor documents against the chain (see `anchorDocuments`). */
   anchors: ExportAnchorsReport;
+  /** The acknowledgements the caller gave (`acknowledgements`), each verified from its own envelope. */
+  suppliedAcknowledgements: AcknowledgementReport;
+  /**
+   * Each reason the verdict reads at best `unanchored` although nothing
+   * failed: see `VerdictCapReason`. Empty when none applies.
+   */
+  capped: VerdictCap[];
   /**
    * The COMPLIANCE_ATTESTATION and AI_IMPACT_ASSESSMENT entries: the signed
    * contentHash and attestedAt in the forms the Server writes, and each
@@ -622,6 +681,8 @@ export interface ChainReading {
   identity?: (entries: ReadonlyArray<unknown>) => { recordId: string; finding?: NonNullable<VerifyExportResult['brokenAt']> };
   /** What the walk adds to the anchor comparison: its judged-through time, the run it holds, its acknowledgements. */
   anchors?: ExportAnchorsWalkView;
+  /** Capture the key registry of the outer run, for checks the walk makes outside any one chain. */
+  keys?: (keys: KeyRegistry, signingSince: string | null) => void;
   /**
    * Signed checkpoints listed for the chain (GET /v1/audit-vault/checkpoints),
    * held to its entries; `report` receives how far the chain is held, once
@@ -681,6 +742,10 @@ export function verifyAuditExport(
     throw new TypeError('Expected an /audit-export document: { exportMetadata: { recordId, ... }, entries: [...] }.');
   }
   const anchorDocuments = readAnchorDocumentsOption(options.anchorDocuments);
+  if (options.exportDate !== undefined && (typeof options.exportDate !== 'string' || Number.isNaN(rfc3339Ms(options.exportDate)))) {
+    throw new TypeError(`verifyAuditExport: exportDate must be an RFC 3339 instant such as 2026-12-04T10:00:00Z (got ${JSON.stringify(options.exportDate)}).`);
+  }
+  const suppliedSources = readAcknowledgementSources('verifyAuditExport', options.acknowledgements);
   const complianceRecords = options.complianceRecords !== undefined ? readComplianceRecords(options.complianceRecords) : undefined;
   const otherExport = auditVaultExportKind(exportData);
   if (otherExport !== null) throw new TypeError(NOT_A_RECORD_EXPORT[otherExport]);
@@ -752,6 +817,7 @@ export function verifyAuditExport(
   const signedActivations = trust === null ? [] : [...trust.byDigest.values()].filter((k) => k.trusted);
   const signingSince = earliestKeyActivation([...resolvedKeys, ...windowOnly, ...signedActivations]);
   const walkReport = reportKeyTrust(keys, trust, meta.anchoredFrom ?? null);
+  if (!isVerifyingAsIfHostComputed()) READINGS.get(exportData)?.keys?.(keys, signingSince);
   // An entry's `payload` and `entryType` are what the binding check and the
   // federation-wire check read. Once any entry carries them, or the caller
   // supplied federation keys, an entry without them is a check that cannot
@@ -887,10 +953,18 @@ export function verifyAuditExport(
   );
   const positions = normalized.map((n) => n.chainPosition);
   const coverage = verifyCheckpointCoverage(meta.checkpointEvidence, positions);
-  const bucket = verifyExportAnchors(identity.recordId, meta.checkpointEvidence, normalized, anchorDocuments, keys, signingSince, reading?.anchors);
+  const supplied = verifyRewindAcknowledgements(suppliedSources.map((s) => s.item), identity.recordId, keys, signingSince, true);
+  const callerRead = options.exportDate !== undefined ? rfc3339Ms(options.exportDate) : null;
+  if (callerRead !== null) assertReadAfterSigned(callerRead, options.exportDate as string, normalized, meta.checkpointEvidence);
+  const walkView: ExportAnchorsWalkView | undefined = reading?.anchors !== undefined || supplied.acknowledgements.length > 0
+    ? { judgedThroughIat: null, ...reading?.anchors, acknowledgements: [...(reading?.anchors?.acknowledgements ?? []), ...supplied.acknowledgements] }
+    : undefined;
+  const bucket = verifyExportAnchors(identity.recordId, meta.checkpointEvidence, normalized, anchorDocuments, keys, signingSince, walkView,
+    callerRead !== null ? { judgedThroughIat: Math.floor(callerRead / 1000) - 1 } : undefined);
   const listed = reading?.listedCheckpoints !== undefined
     ? judgeListedCheckpoints(identity.recordId, reading.listedCheckpoints.rows, normalized, keys, signingSince, reading.listedCheckpoints.view)
     : null;
+  const readTimeFinding = statedReadTimeFinding(meta, normalized);
   const attestation = verifyAttestations(
     identity.recordId,
     normalized.map((n, i) => {
@@ -902,7 +976,7 @@ export function verifyAuditExport(
   );
   // Placed after every earlier export-level finding, so the break a result
   // names on an export without these inputs is unchanged.
-  const evidenceFindings = [coverage.finding, ...bucket.findings, ...attestation.findings, ...(listed?.findings ?? [])]
+  const evidenceFindings = [coverage.finding, readTimeFinding, ...supplied.findings, ...bucket.findings, ...attestation.findings, ...(listed?.findings ?? [])]
     .flatMap((f) => (f !== undefined ? [{ position: f.position, code: f.code, detail: f.detail }] : []));
   const firstBreak = chain.brokenAt
     ? { position: chain.brokenAt.position, code: chain.brokenAt.code, detail: chain.brokenAt.detail }
@@ -941,7 +1015,7 @@ export function verifyAuditExport(
   // is one the host's refusals do not explain, by construction.
   let rerun: VerifyExportResult | null = null;
   let pinUnmet = false;
-  const verdict: Verdict = isVerifyingAsIfHostComputed()
+  const baseVerdict: Verdict = isVerifyingAsIfHostComputed()
     ? (valid ? 'unanchored' : 'failed')
     : unverifiableVerdict(
       { valid, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => {
@@ -966,6 +1040,8 @@ export function verifyAuditExport(
         return verifyAuditExport(exportData, unpinned).valid;
       }, (trustAnchors) => verifyAuditExport(exportData, { ...options, trustAnchors }).valid), chain.historySeal),
     );
+  const capped: VerdictCap[] = [...bucket.anchors.capped, ...(listed?.capped ?? [])].map((detail) => ({ reason: 'read_time_not_given' as const, detail }));
+  const verdict = capVerdict(baseVerdict, capped);
   // After every rerun above, so the outer run's report is the last one given.
   if (listed !== null) reading?.listedCheckpoints?.report(listed.heldTo);
   const belowFloor = runtimeBelowFloor();
@@ -1025,6 +1101,8 @@ export function verifyAuditExport(
     checkpointCoverage: coverage.report,
     acknowledgedRewinds: bucket.acknowledgedRewinds,
     anchors: bucket.anchors,
+    suppliedAcknowledgements: supplied.report,
+    capped,
     attestations: attestation.report,
     keyTrust,
     uncomputable,
@@ -1217,7 +1295,7 @@ export function suppliedKeyContext(
   };
 }
 
-const EXPORT_OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'anchorDocuments', 'complianceRecords'] as const satisfies ReadonlyArray<keyof VerifyExportOptions>;
+const EXPORT_OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'anchorDocuments', 'complianceRecords', 'exportDate', 'acknowledgements'] as const satisfies ReadonlyArray<keyof VerifyExportOptions>;
 
 function isKeysEnvelope(value: VerifyExportOptions['publicKeys']): value is { data: ReadonlyArray<SuppliedKeyEntry> } {
   return isRecord(value) && Array.isArray(value.data);
@@ -1292,6 +1370,76 @@ function readAnchorDocumentsOption(value: unknown): AnchorDocumentInput[] | unde
   });
 }
 
+/** The Server's margin under a read time: `anchorsJudgedThroughIat` is the whole second of `evidenceReadAt` less this. */
+const ANCHOR_JUDGE_MARGIN_SECONDS = 1;
+
+/** The signed iat of each entry and of the embedded checkpoint, in position order, where one decodes. */
+function signedTimes(entries: ReadonlyArray<{ chainPosition: number; coseSign1: unknown }>, evidence: unknown): Array<{ what: string; position: number; iat: number }> {
+  const out: Array<{ what: string; position: number; iat: number }> = [];
+  for (const e of entries) {
+    if (typeof e.coseSign1 !== 'string' || !Number.isSafeInteger(e.chainPosition)) continue;
+    const iat = decodeSignedClaim(Buffer.from(e.coseSign1, 'base64'))?.iat;
+    if (typeof iat === 'number' && Number.isFinite(iat)) out.push({ what: `the entry at position ${e.chainPosition}`, position: e.chainPosition, iat });
+  }
+  const cp = isRecord(evidence) && isRecord(evidence['checkpoint']) ? evidence['checkpoint'] : null;
+  if (cp !== null && typeof cp['coseSign1'] === 'string' && Number.isSafeInteger(cp['chainPosition'])) {
+    const iat = decodeSignedClaim(Buffer.from(cp['coseSign1'], 'base64'))?.iat;
+    if (typeof iat === 'number' && Number.isFinite(iat)) out.push({ what: `the embedded checkpoint at position ${String(cp['chainPosition'])}`, position: cp['chainPosition'] as number, iat });
+  }
+  return out.sort((a, b) => a.position - b.position);
+}
+
+const isoOfIat = (iat: number): string => {
+  const ms = iat * 1000;
+  return Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : String(iat);
+};
+
+/**
+ * Throw `TypeError` when the caller's read time is earlier than the signed
+ * iat of an entry or of the embedded checkpoint: what the export holds was
+ * signed after it, so it is not when the export was read. The iat is the
+ * whole second, rounded down, so a read in that same second still holds.
+ */
+function assertReadAfterSigned(readMs: number, given: string, entries: ReadonlyArray<{ chainPosition: number; coseSign1: unknown }>, evidence: unknown): void {
+  const late = signedTimes(entries, evidence).find((t) => t.iat * 1000 > readMs);
+  if (late !== undefined) {
+    throw new TypeError(`verifyAuditExport: exportDate ${given} is earlier than ${late.what}, signed at iat ${late.iat} (${isoOfIat(late.iat)}): the export was read after that. Give the time the export was read.`);
+  }
+}
+
+/**
+ * Hold the read times the export states about itself to the signed iat of
+ * what it holds: `exportMetadata.exportDate` against every entry and the
+ * embedded checkpoint; `checkpointEvidence.evidenceReadAt` and
+ * `anchorsJudgedThroughIat` against the entries up to the block's
+ * `lastEntryPosition` (the ones it read) and its checkpoint. A stated time
+ * earlier than one of them is EXPORT_READ_TIME_INVALID at that entry.
+ */
+function statedReadTimeFinding(meta: RecordAuditExportInput['exportMetadata'], entries: ReadonlyArray<{ chainPosition: number; coseSign1: unknown }>): NonNullable<VerifyExportResult['brokenAt']> | undefined {
+  const times = signedTimes(entries, meta.checkpointEvidence);
+  if (times.length === 0) return undefined;
+  const ev = isRecord(meta.checkpointEvidence) ? meta.checkpointEvidence : null;
+  const lastRead = ev !== null && Number.isSafeInteger(ev['lastEntryPosition']) ? ev['lastEntryPosition'] as number : Infinity;
+  const checks: Array<{ field: string; latestIat: number; scope: 'all' | 'block' }> = [];
+  const exportMs = typeof meta.exportDate === 'string' ? rfc3339Ms(meta.exportDate) : NaN;
+  if (!Number.isNaN(exportMs)) checks.push({ field: `exportMetadata.exportDate ${meta.exportDate}`, latestIat: Math.floor(exportMs / 1000), scope: 'all' });
+  const readAt = ev !== null && typeof ev['evidenceReadAt'] === 'string' ? rfc3339Ms(ev['evidenceReadAt']) : NaN;
+  if (!Number.isNaN(readAt)) checks.push({ field: `checkpointEvidence.evidenceReadAt ${String(ev?.['evidenceReadAt'])}`, latestIat: Math.floor(readAt / 1000), scope: 'block' });
+  const judged = ev?.['anchorsJudgedThroughIat'];
+  if (typeof judged === 'number' && Number.isSafeInteger(judged)) checks.push({ field: `checkpointEvidence.anchorsJudgedThroughIat ${judged}`, latestIat: judged + ANCHOR_JUDGE_MARGIN_SECONDS, scope: 'block' });
+  for (const c of checks) {
+    const late = times.find((t) => (c.scope === 'all' || t.position <= lastRead) && t.iat > c.latestIat);
+    if (late !== undefined) {
+      return {
+        position: late.position,
+        code: 'EXPORT_READ_TIME_INVALID',
+        detail: `The export states ${c.field}, and ${late.what} is signed at iat ${late.iat} (${isoOfIat(late.iat)}), later: the stated read time was moved earlier than the read, which can set aside an anchor that shows a cut.`,
+      };
+    }
+  }
+  return undefined;
+}
+
 function earlyFailure(recordId: string, totalEntries: number, detail: string): VerifyExportResult {
   return {
     valid: false,
@@ -1328,7 +1476,9 @@ function earlyFailure(recordId: string, totalEntries: number, detail: string): V
     receipts: { present: 0, verified: 0 },
     checkpointCoverage: { applicability: 'skipped_no_input', checked: [] },
     acknowledgedRewinds: { applicability: 'skipped_no_input', present: 0, verified: 0, items: [], linkChecked: false },
-    anchors: { applicability: 'skipped_no_input', chainKey: recordId, judgedThroughIat: null, verdicts: [], counts: { agree: 0, disagree: 0, accounted: 0, notComparable: 0 }, findings: [], embeddedCheckpoint: null },
+    anchors: { applicability: 'skipped_no_input', chainKey: recordId, judgedThroughIat: null, verdicts: [], counts: { agree: 0, disagree: 0, accounted: 0, notComparable: 0 }, findings: [], capped: [], embeddedCheckpoint: null },
+    suppliedAcknowledgements: { applicability: 'skipped_no_input', present: 0, verified: 0, items: [], linkChecked: false },
+    capped: [],
     attestations: { applicability: 'skipped_no_input', entries: [], otherRecords: [] },
     keyTrust: reportKeyTrust(new Map(), null, null),
     uncomputable: { count: 0, algorithms: [], consequences: [] },

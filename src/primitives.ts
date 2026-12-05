@@ -598,6 +598,22 @@ export function signatureShape(keyAlg: KeyAlgorithm, signature: Uint8Array): 'ze
   return signature.every((b) => b === 0) ? 'zero' : 'signature';
 }
 
+/**
+ * Why this host refused to compute `name`, when that is known, as a clause:
+ * an active OpenSSL FIPS provider for Ed25519 (it carries no EdDSA) or for
+ * ML-DSA, or a Node.js runtime older than ML-DSA's for ML-DSA. Null when no
+ * cause is known: the line then names the algorithm and claims no cause.
+ */
+export function hostRefusalCause(name: string): string | null {
+  if (name === 'Ed25519') return isFipsActive() ? 'the OpenSSL FIPS provider is active, and it carries no EdDSA' : null;
+  if (name.startsWith('ML-DSA-')) {
+    return isFipsActive()
+      ? 'the OpenSSL FIPS provider active on this host did not compute it'
+      : `this Node.js runtime (${process.version}) does not compute it; Node.js computes ML-DSA from 24.6.0`;
+  }
+  return null;
+}
+
 function runtimeRefusalCause(name: string): string {
   // The FIPS clause names a missing EdDSA implementation, so it belongs only
   // to EdDSA. A FIPS provider carries ECDSA P-256 quite happily, and telling

@@ -13,11 +13,12 @@
  * The two readers (`bulk-export.ts`, `schema-chain-export.ts`) hold the walk
  * to its own rules and judge the chains.
  */
-import type { AuditExportEntryInput, RecordAuditExportInput, SigningKeyWindow, VerifyExportOptions, VerifyExportResult } from './audit-export.js';
-import { auditVaultExportKind } from './audit-export.js';
+import type { AuditExportEntryInput, RecordAuditExportInput, SigningKeyWindow, VerdictCap, VerifyExportOptions, VerifyExportResult } from './audit-export.js';
+import { auditVaultExportKind, capVerdict } from './audit-export.js';
 import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
 import type { CheckpointEvidenceInput } from './export-evidence.js';
 import type { FailureCode } from './failures.js';
+import { decodeSignedClaim } from './claim.js';
 import { rfc3339Ms } from './instant.js';
 import type { KeyTrustReport, PublishedKeyStatement, Verdict } from './key-statements.js';
 import { deepEqual, runtimeBelowFloor, type RuntimeBelowFloor, type Uncomputable } from './primitives.js';
@@ -146,15 +147,38 @@ export interface ExportWalkFinding {
   detail: string;
 }
 
-/** Whether the pages are one walk, read to its end. */
+/**
+ * What the pages establish about the walk. A page states the cursor it ends
+ * at and nothing about where it began, so a page missing before or between
+ * the pages given is not seen from the pages alone, unless a chain shows it
+ * (a chain whose first entry held is above position 1 on a walk with no
+ * `from` bound). The chains a bulk walk holds are the ones these pages hold;
+ * `VerifyBulkExportResult.chainSet` says whether that set was held to
+ * anything signed.
+ */
 export interface ExportWalkReport {
   pages: number;
   /** Entries the walk holds, duplicates removed. */
   entries: number;
-  /** The pages are one walk from its first page to one that ends it. */
-  complete: boolean;
-  /** Each reason the walk is not established as complete. Empty when `complete`. */
+  /**
+   * The last page carries a null nextCursor (and is not held back), and
+   * nothing in the pages shows they are not one walk up to it: no page
+   * overlaps another, each page's nextCursor resumes after its own last
+   * entry, and no chain starts above position 1 on a walk with no `from`
+   * bound. A walk for which this is false reads at best `unanchored`.
+   */
+  endsAtNullCursor: boolean;
+  /** Each reason `endsAtNullCursor` is false. */
   incomplete: string[];
+  /**
+   * For each page in walk order, its index among the pages as given (0-based,
+   * counting each page a string or array holds). The pages are put in walk
+   * order by what they hold: a bulk page by its first entry's id, a
+   * schema-chain page by its first entry's position; a page with no entry
+   * right after the page whose nextCursor it carries (a held-back page hands
+   * back the cursor it was sent), and one with a null nextCursor last.
+   */
+  order: number[];
   /** What was not checked about the walk, and why. */
   notes: string[];
 }
@@ -289,8 +313,18 @@ export interface ExportWalkResultBase {
   readTime: ExportReadTime;
   /** The anchor documents given (`anchorDocuments`) against the walk's chains. */
   anchors: WalkAnchorsReport;
-  /** Per-entry fields the pages describe as unsigned display projections. */
+  /**
+   * Fields of the rows that nothing signs: the per-entry display projections
+   * the pages list (`verificationGuide.unsignedFields`), and on a
+   * schema-chain walk the payload keys of the rows the signed statement does
+   * not carry (as `payload.<key>`).
+   */
   unsignedProjectionFields: string[];
+  /**
+   * Each reason the walk reads at best `unanchored` although nothing failed
+   * (`VerdictCapReason`), the walk's own and those of its chains, each once.
+   */
+  capped: VerdictCap[];
   /** Present only when the running Node.js is older than `NODE_FLOOR`; see `VerifyExportResult.runtime`. */
   runtime?: RuntimeBelowFloor;
 }
@@ -299,6 +333,8 @@ export interface ExportWalkResultBase {
 export interface ReadPage<P> {
   page: P;
   format: 'json' | 'ndjson';
+  /** Its index among the pages as given. */
+  given: number;
 }
 
 const PAGE_LEVEL_KEYS = new Set(['kind', 'chainMetadata', 'verificationGuide', 'nextCursor', 'heldBack', 'holdbackSeconds', 'retryAfterSeconds', 'hasMore', 'total', 'bulkExport', 'bulkExports']);
@@ -352,7 +388,7 @@ function ndjsonPages(text: string, fn: string): Array<Record<string, unknown>> {
 }
 
 /** The pages one string holds: a JSON page, a JSON array of pages, or NDJSON. */
-function pagesOfText(text: string, fn: string): Array<ReadPage<Record<string, unknown>>> {
+function pagesOfText(text: string, fn: string): Array<Omit<ReadPage<Record<string, unknown>>, 'given'>> {
   let whole: unknown;
   try {
     whole = JSON.parse(text);
@@ -372,7 +408,7 @@ function pagesOfText(text: string, fn: string): Array<ReadPage<Record<string, un
  */
 export function readPages<P>(input: unknown, kind: 'bulk' | 'schema-chain', fn: string): Array<ReadPage<P>> {
   const parts: unknown[] = Array.isArray(input) ? input : [input];
-  const pages: Array<ReadPage<Record<string, unknown>>> = [];
+  const pages: Array<Omit<ReadPage<Record<string, unknown>>, 'given'>> = [];
   for (const part of parts) {
     if (typeof part === 'string') pages.push(...pagesOfText(part, fn));
     else pages.push({ page: part as Record<string, unknown>, format: 'json' });
@@ -393,7 +429,47 @@ export function readPages<P>(input: unknown, kind: 'bulk' | 'schema-chain', fn: 
       if (!isRecord(row)) throw new TypeError(`${what}: data[${j}] is not an object.`);
     });
   });
-  return pages as unknown as Array<ReadPage<P>>;
+  const order = walkOrder(pages.map((p) => p.page), kind);
+  return order.map((i) => ({ ...pages[i], given: i })) as unknown as Array<ReadPage<P>>;
+}
+
+/**
+ * The walk order of some pages, as indexes into them: by first entry (the
+ * bulk export serves rows in ascending entry id, the schema-chain export in
+ * ascending position), a page with no entry right after the page whose
+ * nextCursor it carries, and a page with no entry and a null nextCursor
+ * last. Ties keep the order given. The cursor is compared as a whole string,
+ * never decoded.
+ */
+export function walkOrder(pages: ReadonlyArray<Record<string, unknown>>, kind: 'bulk' | 'schema-chain'): number[] {
+  const firstOf = (page: Record<string, unknown>): string | number | null => {
+    const data = page['data'];
+    const row: unknown = Array.isArray(data) ? data[0] : undefined;
+    if (!isRecord(row)) return null;
+    if (kind === 'bulk') return typeof row['id'] === 'string' ? row['id'].toLowerCase() : null;
+    return Number.isSafeInteger(row['chainPosition']) ? row['chainPosition'] as number : null;
+  };
+  const withRows: number[] = [];
+  const empty: number[] = [];
+  pages.forEach((p, i) => (firstOf(p) !== null ? withRows : empty).push(i));
+  withRows.sort((a, b) => {
+    const x = firstOf(pages[a]) as string | number;
+    const y = firstOf(pages[b]) as string | number;
+    return x === y ? a - b : x < y ? -1 : 1;
+  });
+  const out = [...withRows];
+  const trailing: number[] = [];
+  for (const i of empty) {
+    const cursor = pages[i]['nextCursor'];
+    if (typeof cursor !== 'string' || cursor === '') {
+      trailing.push(i);
+      continue;
+    }
+    const after = out.findLastIndex((j) => pages[j]['nextCursor'] === cursor);
+    if (after === -1) trailing.unshift(i);
+    else out.splice(after + 1, 0, i);
+  }
+  return [...out, ...trailing];
 }
 
 /** Throw `TypeError` on an `exportDate` that is not a strict RFC 3339 instant. */
@@ -579,6 +655,8 @@ export function walkResult(input: {
   readTime: Omit<ExportReadTime, 'undated' | 'detail'>;
   anchors: WalkAnchorsReport;
   unsignedFields: string[];
+  /** The walk's own caps (`walk_not_read_to_end`, `chain_set_undecided`). */
+  capped?: VerdictCap[];
 }): ExportWalkResultBase {
   const { chains, findings, walk } = input;
   const empty = walk.entries === 0;
@@ -591,6 +669,14 @@ export function walkResult(input: {
     }
   }
   if (findings.length > 0 && verdict !== null) verdict = 'failed';
+  const seen = new Set<string>();
+  const capped: VerdictCap[] = [];
+  for (const c of [...(input.capped ?? []), ...chains.flatMap((ch) => ch.result.capped)]) {
+    if (seen.has(c.detail)) continue;
+    seen.add(c.detail);
+    capped.push(c);
+  }
+  if (verdict !== null) verdict = capVerdict(verdict, capped);
   if (empty) verdict = null;
   const valid = !empty && findings.length === 0 && chains.every((c) => c.result.valid);
   const firstFailed = chains.find((c) => c.result.verdict === 'failed' && c.result.brokenAt !== undefined)
@@ -642,6 +728,7 @@ export function walkResult(input: {
     },
     anchors: input.anchors,
     unsignedProjectionFields: input.unsignedFields,
+    capped,
     ...(belowFloor !== null ? { runtime: belowFloor } : {}),
   };
 }
@@ -653,8 +740,54 @@ export function capSlice(result: VerifyExportResult): VerifyExportResult {
 
 /** The options `verifyAuditExport` reads, without the walk's own (the anchor documents go to each chain by its key). */
 export function chainOptions<O extends VerifyExportOptions & { exportDate?: string; checkpoints?: unknown }>(options: O): VerifyExportOptions {
-  const { exportDate: _date, checkpoints: _checkpoints, anchorDocuments: _documents, ...rest } = options;
+  const { exportDate: _date, checkpoints: _checkpoints, anchorDocuments: _documents, acknowledgements: _acknowledgements, ...rest } = options;
   return rest;
+}
+
+/**
+ * Hold each page's own read time (`exportMetadata.exportDate`) to the signed
+ * iat of the entries served on it: a page read before one of its entries was
+ * signed states a time that was moved earlier, EXPORT_READ_TIME_INVALID.
+ */
+export function pageReadTimeFindings(pages: ReadonlyArray<{ data: ExportPageRow[]; exportMetadata: ExportPageMetadata }>): ExportWalkFinding[] {
+  const out: ExportWalkFinding[] = [];
+  pages.forEach((page, i) => {
+    const own: unknown = page.exportMetadata.exportDate;
+    const ms = typeof own === 'string' ? rfc3339Ms(own) : NaN;
+    if (Number.isNaN(ms)) return;
+    for (const row of page.data) {
+      const iat = rowIat(row);
+      if (iat !== null && iat * 1000 > ms) {
+        out.push({ code: 'EXPORT_READ_TIME_INVALID', page: i + 1, detail: `Page ${i + 1} states exportMetadata.exportDate ${String(own)}, and its entry ${String(row.id)} (position ${String(row.chainPosition)}) is signed at iat ${iat} (${new Date(iat * 1000).toISOString()}), later: the page's read time was moved earlier than the read, which can set aside an anchor that shows a cut.` });
+        return;
+      }
+    }
+  });
+  return out;
+}
+
+/** The signed iat of a row's envelope, or null. */
+export function rowIat(row: ExportPageRow): number | null {
+  if (typeof row.coseSign1 !== 'string') return null;
+  const iat = decodeSignedClaim(Buffer.from(row.coseSign1, 'base64'))?.iat;
+  return typeof iat === 'number' && Number.isFinite(iat) && Math.abs(iat) < 8.64e12 ? iat : null;
+}
+
+/**
+ * Throw `TypeError` when the caller's `exportDate` is earlier than the signed
+ * iat of an entry the pages hold: the walk was read after that entry.
+ */
+export function assertWalkReadAfterSigned(fn: string, exportDate: string | undefined, pages: ReadonlyArray<{ data: ExportPageRow[] }>): void {
+  if (exportDate === undefined) return;
+  const ms = rfc3339Ms(exportDate);
+  for (const page of pages) {
+    for (const row of page.data) {
+      const iat = rowIat(row);
+      if (iat !== null && iat * 1000 > ms) {
+        throw new TypeError(`${fn}: exportDate ${exportDate} is earlier than entry ${String(row.id)} (position ${String(row.chainPosition)} of ${row.recordId == null ? 'the schema chain' : `record ${row.recordId}`}), signed at iat ${iat} (${new Date(iat * 1000).toISOString()}): the walk was read after that. Give the time the last page was read.`);
+      }
+    }
+  }
 }
 
 /** How far a chain is held when no listed checkpoint was given for it. */

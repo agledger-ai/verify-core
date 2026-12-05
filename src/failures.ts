@@ -16,7 +16,9 @@
  *                and `batch_head_invalid`
  *   HISTORY_*    what classical keys signed, held to the history seal an
  *                ML-DSA key signed at their retirement
- *   EXPORT_*     the pages of a cross-record export walk, held to each other
+ *   EXPORT_*     the pages of a cross-record export walk, held to each other,
+ *                and the read time an export or a page states, held to the
+ *                signed times of what it holds
  *   <bare>       input/format-level failures that precede any chain walk
  *
  * Every code carries an actionable next step (`suggestion`) so a result is a
@@ -104,6 +106,7 @@ export type FailureCode =
   // --- input / format (precede the chain walk) ---
   | 'UNSUPPORTED_FORMAT'
   | 'EXPORT_PAGE_CONFLICT'
+  | 'EXPORT_READ_TIME_INVALID'
   | 'CHAIN_EMPTY'
   // --- per-record / per-org-schema hash chain ---
   | 'CHAIN_POSITION_GAP'
@@ -201,6 +204,8 @@ const SUGGESTIONS: Record<FailureCode, string> = {
     'This verifier reads exportFormatVersion 2.0 / RFC8949-CDE canonicalization. Re-export the chain from a current AGLedger instance, or upgrade the verifier to match the producing Server.',
   EXPORT_PAGE_CONFLICT:
     'Two pages of one export walk carry different bytes under the same id: a vault key, a key statement, the window of a key (other than one closing), a batch head, a history seal, or an entry at one chain position. Each page is read from the same tables, so one of the pages was edited after the Server wrote it. Fetch the walk again from the first page and compare.',
+  EXPORT_READ_TIME_INVALID:
+    'The export or page states a read time (exportDate, checkpointEvidence.evidenceReadAt or anchorsJudgedThroughIat) earlier than the signed iat of an entry or checkpoint it holds: it was read after that entry was signed, so the stated time was edited. A backdated read time can set aside an anchor that shows the chain was cut. Fetch the export again from the Server and verify it, giving the time you read it.',
   CHAIN_EMPTY:
     'No entries were present to verify. Confirm the record id / dump directory is correct and that the chain has not been truncated to zero rows.',
   CHAIN_POSITION_GAP:
@@ -234,7 +239,7 @@ const SUGGESTIONS: Record<FailureCode, string> = {
   CHAIN_ALG_MISMATCH:
     'The algorithm in the signed protected header (label 1) is not one the entry\'s trusted verification key can produce, or the key registry\'s declared algorithm contradicts the key material itself. Tamper class: the header alg or the key registry was rewritten. Treat the entry as forged; obtain the verification keys out of band and re-run.',
   CHAIN_UNSUPPORTED_ALGORITHM:
-    'The entry\'s trusted verification key commits to a signature algorithm that could not be computed, either because this verifier build does not implement it or because the host runtime refused it (an active OpenSSL FIPS provider carries no EdDSA). The chain is NOT verified, and this is NOT tamper evidence: the signature was never checked. Upgrade the verifier, or re-run on a host without the restriction. Never treat this result as a pass.',
+    'The entry\'s trusted verification key commits to a signature algorithm that could not be computed, either because this verifier build does not implement it or because the host runtime refused it. The detail names the algorithm, and the cause where it is known. The chain is NOT verified, and this is NOT tamper evidence: the signature was never checked. Upgrade the verifier, or re-run on a host without the restriction. Never treat this result as a pass.',
   CHAIN_SIGNING_KEY_DRIFT:
     'The entry\'s signingKeyId column names a different key than the signature-covered kid in the COSE protected header. The column is a denormalized convenience and was rewritten after signing (possibly to point verification at another key). Trust the signed kid; treat the row as tampered.',
   CHAIN_ACTOR_ATTRIBUTION_MISMATCH:

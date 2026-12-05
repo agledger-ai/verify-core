@@ -66,6 +66,15 @@ export interface AnchorChainView {
    * it is reported as not comparable.
    */
   judgedThroughIat: number | null;
+  /**
+   * Whether `judgedThroughIat` comes from a read time the caller gave. A read
+   * time the artifact states about itself is unsigned, and moving it earlier
+   * would set aside an anchor that shows a cut, so an anchor above the last
+   * entry held that is set aside on the artifact's own read time (or with no
+   * read time at all) is listed in `capped`: the verdict reads at best
+   * `unanchored` until the caller gives the time it read the artifact.
+   */
+  readTimeGiven?: boolean;
   /** The checkpoint envelopes the artifact carries for this chain, so an anchor holding the same bytes reads `same_bytes`. */
   checkpoints?: ReadonlyArray<{ chainPosition: number; coseSign1Sha256: string }>;
   /**
@@ -204,6 +213,14 @@ export interface AnchorComparison {
    * comparison needed.
    */
   findings: AnchorFinding[];
+  /**
+   * One sentence for each anchor whose checkpoint verifies, signs a position
+   * above the last entry held, and was set aside on no read time or on a read
+   * time the caller did not give (`AnchorChainView.readTimeGiven`). Such an
+   * anchor is either growth after the read or a cut, and only the caller's
+   * read time tells which, so a result with any reads at best `unanchored`.
+   */
+  capped: string[];
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -334,6 +351,12 @@ function readDocument(input: AnchorDocumentInput): ReadOutcome {
 export function anchorDocumentChainKey(input: AnchorDocumentInput): string | null {
   const read = readDocument(input);
   return read.ok ? read.doc.claim.sub.toLowerCase() : null;
+}
+
+/** The signed `iat` of an anchor document's checkpoint, or null when it does not read. */
+export function anchorDocumentIat(input: AnchorDocumentInput): number | null {
+  const read = readDocument(input);
+  return read.ok ? read.doc.claim.iat : null;
 }
 
 /**
@@ -484,6 +507,7 @@ export function compareCheckpointAnchors(
     verdicts: [],
     counts: { agree: 0, disagree: 0, accounted: 0, notComparable: 0 },
     findings: [],
+    capped: [],
   };
   const subject = uuidSubjectDigest(chain.chainKey);
   const byPosition = new Map<number, unknown>(chain.entries.map((e) => [e.chainPosition, e.payloadHash]));
@@ -548,13 +572,18 @@ export function compareCheckpointAnchors(
       }
       return;
     }
+    const aboveEnd = chain.lastEntryPosition === null || P > chain.lastEntryPosition;
     if (timed) {
+      const ownWord = aboveEnd && chain.readTimeGiven !== true;
       verdictAt[i] = {
         ...base(input, doc.claim, doc.unsignedDisagreements),
         kind: 'not_comparable',
         reason: 'signed_after_read',
-        detail: `${input.source}: its checkpoint at position ${P} was signed at iat ${doc.claim.iat}, after ${chain.judgedThroughIat}, the latest iat judged against this read; it may cover entries written since.${unchecked}`,
+        detail: ownWord
+          ? `${input.source}: its checkpoint signs position ${P}, above the last entry held (${chain.lastEntryPosition ?? 'none'}), at iat ${doc.claim.iat}, after ${chain.judgedThroughIat}, the latest iat judged against the read time the artifact states about itself. That time is unsigned, so this anchor is either entries written after the read or a cut, and the verdict reads at best not anchored. Give the time the artifact was read as exportDate to judge it.${unchecked}`
+          : `${input.source}: its checkpoint at position ${P} was signed at iat ${doc.claim.iat}, after ${chain.judgedThroughIat}, the latest iat judged against this read; it may cover entries written since.${unchecked}`,
       };
+      if (ownWord) out.capped.push(`Anchor ${input.source} signs position ${P}, above the last entry held (${chain.lastEntryPosition ?? 'none'}), after the read time the artifact states about itself, which is unsigned. Give the time the artifact was read as exportDate to judge it.`);
       // A verified signed tip for its position still counts for the fork question.
       if (judged.state === 'kept') kept.push({ i, doc, outcome: { kind: 'agree', how: 'same_tip', detail: '' } });
       return;
@@ -564,8 +593,9 @@ export function compareCheckpointAnchors(
         ...base(input, doc.claim, doc.unsignedDisagreements),
         kind: 'not_comparable',
         reason: 'no_read_time',
-        detail: `${input.source}: its checkpoint signs position ${P}, above the last entry held (${chain.lastEntryPosition ?? 'none'}), and no read time is known, so entries written after the read cannot be told from a cut. Give the time the artifact was read to judge it.${unchecked}`,
+        detail: `${input.source}: its checkpoint signs position ${P}, above the last entry held (${chain.lastEntryPosition ?? 'none'}), and no read time is known, so entries written after the read cannot be told from a cut, and the verdict reads at best not anchored. Give the time the artifact was read as exportDate to judge it.${unchecked}`,
       };
+      out.capped.push(`Anchor ${input.source} signs position ${P}, above the last entry held (${chain.lastEntryPosition ?? 'none'}), and no read time is known. Give the time the artifact was read as exportDate to judge it.`);
       if (judged.state === 'kept') kept.push({ i, doc, outcome: { kind: 'agree', how: 'same_tip', detail: '' } });
       return;
     }
@@ -757,6 +787,7 @@ export function verifyRewindAcknowledgements(
   chainKey: string,
   keys: KeyRegistry,
   signingSince: string | null,
+  supplied = false,
 ): { report: AcknowledgementReport; acknowledgements: RewindAcknowledgement[]; findings: AnchorFinding[] } {
   const list = Array.isArray(items) ? items : [];
   const report: AcknowledgementReport = { applicability: list.length === 0 ? 'skipped_no_input' : 'applied', present: list.length, verified: 0, items: [], linkChecked: false };
@@ -764,14 +795,14 @@ export function verifyRewindAcknowledgements(
   const findings: AnchorFinding[] = [];
   if (items !== undefined && items !== null && !Array.isArray(items)) {
     report.applicability = 'applied';
-    findings.push({ position: 0, code: 'REWIND_ACKNOWLEDGEMENT_INVALID', detail: 'checkpointEvidence.acknowledgedRewinds is not an array.' });
+    findings.push({ position: 0, code: 'REWIND_ACKNOWLEDGEMENT_INVALID', detail: supplied ? 'The acknowledgements given are not an array.' : 'checkpointEvidence.acknowledgedRewinds is not an array.' });
     return { report, acknowledgements, findings };
   }
   list.forEach((raw, index) => {
     const item: Partial<AcknowledgedRewindInput> = isRecord(raw) ? raw : {};
     const entryId = typeof item.entryId === 'string' ? item.entryId : null;
     const position = Number.isSafeInteger(item.chainPosition) ? item.chainPosition as number : null;
-    const label = `Acknowledgement ${index + 1} (RESTORE_EPOCH ${entryId ?? 'with no entryId'})`;
+    const label = `${supplied ? 'Given acknowledgement' : 'Acknowledgement'} ${index + 1} (RESTORE_EPOCH ${entryId ?? 'with no entryId'})`;
     const verdict = (state: AcknowledgementVerdict['state'], detail: string, covered: CoveredFinding[] = []): void => {
       report.items.push({ entryId, chainPosition: position, state, coveredFindings: covered, detail });
     };
@@ -779,9 +810,9 @@ export function verifyRewindAcknowledgements(
       verdict(code === 'CHAIN_UNSUPPORTED_ALGORITHM' ? 'uncomputable' : 'failed', `${label}: ${detail}`, covered);
       findings.push({ position: 0, code, detail: `${label}: ${detail}` });
     };
-    if (entryId === null || position === null || typeof item.coseSign1 !== 'string' || !Array.isArray(item.coveredRanges)
+    if (entryId === null || position === null || typeof item.coseSign1 !== 'string' || (!supplied && !Array.isArray(item.coveredRanges))
       || !(item.signingKeyId === null || typeof item.signingKeyId === 'string')) {
-      fail('the item is not { entryId, chainPosition, createdAt, signingKeyId, coseSign1, coveredRanges }.');
+      fail(`the item is not { entryId, chainPosition, createdAt, signingKeyId, coseSign1${supplied ? '' : ', coveredRanges'} }.`);
       return;
     }
     const bytes = Buffer.from(item.coseSign1, 'base64');
@@ -791,14 +822,17 @@ export function verifyRewindAcknowledgements(
       fail('its coseSign1 does not decode as a signed platform-ops RESTORE_EPOCH carrying coveredFindings.');
       return;
     }
-    const mine = signed.filter((f) => f.recordId === chainKey);
+    const mine = supplied ? signed : signed.filter((f) => f.recordId === chainKey);
     if (claim.position !== position || claim.kid !== (item.signingKeyId ?? UNSIGNED_KID)) {
       fail(`its row says platform-ops position ${position} and key ${JSON.stringify(item.signingKeyId)}, and its envelope signs position ${claim.position} and kid ${claim.kid}.`, 'REWIND_ACKNOWLEDGEMENT_INVALID', mine);
       return;
     }
-    const copy = item.coveredRanges.map((r) => (isRecord(r) ? { lo: r['lo'], hi: r['hi'], finding: r['finding'] } : r));
+    // A given acknowledgement's unsigned copy, when it carries one, is the
+    // view of the chain it was exported with, not of this one: only the
+    // signed coveredFindings are read.
+    const copy = supplied ? null : (item.coveredRanges ?? []).map((r) => (isRecord(r) ? { lo: r['lo'], hi: r['hi'], finding: r['finding'] } : r));
     const signedCopy = mine.map((f) => ({ lo: f.lo, hi: f.hi, finding: f.finding }));
-    if (JSON.stringify(copy) !== JSON.stringify(signedCopy)) {
+    if (copy !== null && JSON.stringify(copy) !== JSON.stringify(signedCopy)) {
       fail(`the unsigned coveredRanges ${JSON.stringify(copy)} are not the signed coveredFindings for this chain ${JSON.stringify(signedCopy)}.`, 'REWIND_ACKNOWLEDGEMENT_INVALID', mine);
       return;
     }

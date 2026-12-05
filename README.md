@@ -748,9 +748,34 @@ skew at each edge). Each compared document reads:
   version 2 anchor document, a SCITT tree-head anchor, a checkpoint of another
   chain, one that is unsigned, under an unknown, unanchored or distrusted key,
   whose signature fails, or outside its key's window. These are evidence of
-  nothing and leave the verdict as it was. So is an anchor signed after
-  `checkpointEvidence.anchorsJudgedThroughIat` (`signed_after_read`), which may
-  cover entries written since the export was read.
+  nothing and leave the verdict as it was. So is an anchor signed after the
+  read time (`signed_after_read`), which may cover entries written since the
+  export was read, when that read time is yours.
+
+The read time is the one you give as `exportDate` (the instant you read the
+export), and otherwise the export's own
+`checkpointEvidence.anchorsJudgedThroughIat`, less one second either way.
+The export's own is unsigned, and moving it earlier would set aside an anchor
+that shows a cut. So an anchor whose checkpoint verifies and signs a position
+above the last entry the export holds, set aside on the export's own read
+time or with no read time at all, is listed in `result.capped` (reason
+`read_time_not_given`) and the verdict reads at best `unanchored`. Give
+`exportDate` to judge it: signed before your read time, it fails
+`ANCHOR_CHAIN_CUT` unless an acknowledgement accounts for it; signed after,
+it is set aside. A read time the export states (`exportMetadata.exportDate`,
+`checkpointEvidence.evidenceReadAt`, `anchorsJudgedThroughIat`) earlier than
+the signed `iat` of an entry or checkpoint it holds fails
+`EXPORT_READ_TIME_INVALID`; an `exportDate` you give that is earlier throws a
+`TypeError` naming the entry.
+
+An export lists only the acknowledgements naming its chain. Give others as
+`acknowledgements`: record exports (their
+`checkpointEvidence.acknowledgedRewinds`), pages of a bulk walk under a
+platform key (the RESTORE_EPOCH rows of its platform-ops chain), or
+`acknowledgedRewinds` items. Each is verified from its own envelope, only its
+signed `coveredFindings` are read, and `result.suppliedAcknowledgements`
+reports each. A `GET /v1/admin/vault/rewind` response carries no signed entry
+and throws a `TypeError` that says where to get one.
 
 Where more than one failure applies, `brokenAt` names the first in this
 order: an acknowledgement that does not verify
@@ -781,11 +806,24 @@ read by their own functions, and handing a page of either to
 `verifyAuditExport` throws a `TypeError` naming the one to call.
 `auditVaultExportKind(doc)` answers `'bulk'`, `'schema-chain'` or `null`.
 
-Both are paged, and the unit they verify is the walk: every page from the
-first to the one whose `nextCursor` is null, in order. Give the pages as
-parsed JSON, as the text of each page (JSON, or NDJSON with `?format=ndjson`),
-or as one NDJSON text holding them all. The Server ends a page's last line with no
-newline, so join page texts with one.
+Both are paged, and the unit they verify is the walk: the pages of one
+query, the last with a null `nextCursor`. Give the pages as parsed JSON, as
+the text of each page (JSON, or NDJSON with `?format=ndjson`), or as one
+NDJSON text holding them all, in any order: each function puts them in walk
+order by what they hold (a bulk page by its first entry's id, a schema-chain
+page by its first entry's position; a page with no entry after the page whose
+`nextCursor` it carries), and `walk.order` gives the index of each page as
+given. The Server ends a page's last line with no newline, so join page texts
+with one.
+
+A page states the cursor it ends at and nothing about where it began, so
+what the pages establish is that they end at a null `nextCursor` and hold
+together up to it (`walk.endsAtNullCursor`). A page missing before or between
+the pages given shows only when a chain shows it: a chain that starts above
+position 1 on a walk with no `from` bound, or a gap inside a chain. The
+chains of a bulk walk are the ones these pages hold, unless a checkpoints
+listing or an anchor document of another chain shows one missing
+(`chainSet`, below).
 
 ```ts
 import { readdirSync, readFileSync } from 'node:fs';
@@ -800,7 +838,9 @@ const pin = 'sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7
 // add exportDate: '<when the last page was read>' to the options.
 const bulk = verifyBulkExport(walkIn('bulk-walk'), { trustAnchors: [pin] });
 console.log(bulk.verdict);  // the worst chain's verdict, or null on a walk that holds no entry
-console.log(bulk.walk);     // { pages, entries, complete, incomplete: [...reasons], notes }
+console.log(bulk.walk);     // { pages, entries, endsAtNullCursor, incomplete: [...reasons], notes, order }
+console.log(bulk.chainSet); // { state: 'pages_only' | 'held_to_listing' | 'undecided', detail, missing, undecided, outside }
+console.log(bulk.capped);   // [{ reason, detail }]: why a verdict that would be trusted reads unanchored
 console.log(bulk.readTime); // { exportDate, source, chains: [{ chainKey, exportDate, source }], undated, detail }
 for (const chain of bulk.chains) {
   // heldTo: the last position verified, held by the page content or a signed checkpoint
@@ -820,19 +860,22 @@ merged; a key, window, key statement, batch head or entry that differs
 between pages fails `EXPORT_PAGE_CONFLICT`. Each chain's `result` is a full
 `VerifyExportResult`.
 
-A chain the walk holds from position 1, in a walk read to its end, is
-`whole` and gets that verdict. A chain is a `slice` when the walk holds it
-from a later position (a `from` filter, or a walk begun past its first
-page), when the walk does not reach its end (`walk.incomplete` says why: a
-last page with a `nextCursor`, a held-back page, pages out of order or from
-another query), or when the query's `to` bound ends every chain at an
+A chain the walk holds from position 1, in a walk that ends at a null
+`nextCursor`, is `whole` and gets that verdict. A chain is a `slice` when the
+walk holds it from a later position (a `from` filter, or a page missing
+before it), when the walk does not end at a null `nextCursor` (`walk.incomplete`
+says why: a last page with a `nextCursor`, a held-back page, rows out of
+entry-id order, pages that overlap or come from another query), or when the
+query's `to` bound ends every chain at an
 instant. The walk's cursors carry the bound; a walk of one page carries no
 cursor, and its `bulkExport.queryHash` (the hash of the query's filter) is
 matched against the filters the page makes possible. `query` reports the
 filter the pages establish, and on a walk whose pages establish none every
 chain is a slice. A slice's entries and the links between them are
 verified, and its verdict reads at best `unanchored`. A missing position
-inside a chain fails `CHAIN_POSITION_GAP`.
+inside a chain fails `CHAIN_POSITION_GAP`. A walk whose `endsAtNullCursor` is
+false reads at best `unanchored` whatever holds its chains (`capped`, reason
+`walk_not_read_to_end`).
 
 A walk verifies each chain through the last position it holds of it, and
 `chains[].heldTo` says what holds the chain there: `page_content`, or
@@ -845,18 +888,43 @@ read time above the last entry of a chain whose tip the walk establishes
 fails `CHECKPOINT_ROW_MISSING`. A slice from position 1 whose last position
 a checkpoint signs is `whole` through that position.
 
+A listed checkpoint or anchor document of a chain the walk holds no entry of
+is held to the walk's query, and `chainSet` reports it. A walk under a
+platform key (its pages carry `bulkExports`, or it holds the platform-ops
+chain) serves every record chain and the platform-ops chain; a walk under an
+org admin key serves that org's record chains, which that org admin's listing
+names; no walk serves a schema chain (`chainSet.outside`). A `recordId`
+filter serves that chain alone. Under a `to` bound, a checkpoint signed more
+than 300 seconds before it is inside the query. One inside the query whose
+envelope verifies under a trusted key and that was signed before the read
+time fails `CHECKPOINT_ROW_MISSING` (a listing row) or `ANCHOR_CHAIN_CUT`
+(an anchor, unless an acknowledgement accounts for it), and `chainSet.missing`
+names the chain. A checkpoint the pages cannot place inside or outside the
+query (another org's chain may be in a platform listing beside an org admin's
+walk, an anchor of a chain no org listing names, an `agentId` or `from`
+filter, a query the pages do not establish, a checkpoint this host could not
+check) leaves `chainSet.state` `undecided` and the verdict at best
+`unanchored` (`capped`, reason `chain_set_undecided`).
+
 Anchor documents (`anchorDocuments`) are compared with the chain each
-signs, as on a record export, judged through the walk's read time (the
-latest page read time, `readTime.exportDate`) less one second, and
-`anchors.judgedThroughSource` says where it came from. With no read time,
-an anchor at or below the last entry the walk holds of its chain is judged
-and one above it is listed, as on a dump. On a slice,
+signs, as on a record export, judged through the walk's read time less one
+second: the `exportDate` you give, else the latest page read time
+(`readTime.exportDate`), which is unsigned; `anchors.judgedThroughSource`
+says which. An anchor or listed checkpoint above the last entry the walk
+holds of its chain, set aside on the pages' own read time or with no read
+time, holds the verdict at best `unanchored` (`capped`, reason
+`read_time_not_given`) until you give `exportDate`. A page whose
+`exportDate` is earlier than the signed `iat` of an entry it holds fails
+`EXPORT_READ_TIME_INVALID`, and an `exportDate` you give that is earlier than
+an entry the pages hold throws a `TypeError` naming the entry. On a slice,
 an anchor of a position outside the run the walk holds reads
 `chain_held_in_part`; two anchors of one position over different tips fail
 `ANCHOR_FORK` wherever they sit. The acknowledgements of lost history are
 the RESTORE_EPOCH entries of the platform-ops chain, when the walk holds it
-whole (a walk under a platform key). `anchors` reports every document's
-verdict and where the acknowledgements came from.
+whole (a walk under a platform key), and those you give as `acknowledgements`
+(as on a record export; an org admin's walk holds no platform-ops chain).
+`anchors` reports every document's verdict and where the acknowledgements
+came from.
 
 Each page states the instant the Server read it, `exportMetadata.exportDate`
 (on NDJSON, the metadata line's `exportDate`), taken after its entries and
@@ -864,9 +932,9 @@ their batch proofs. A batched entry served with no inclusion proof is judged
 against the read time of its own page: written within 300 seconds before it,
 the entry is waiting for its batch head and reads `pending`; written
 earlier, it fails `BATCH_UNATTESTED`. Pages from a Server before 4.0.0 state
-no read time: for those, give the time the last page was read as the
-`exportDate` option. A page that states its own read time is read at it,
-and the option dates only the pages that state none (`walk.notes` says when
+no read time: for those, the `exportDate` option dates them. For batched
+entries a page that states its own read time is read at it, and the option
+dates only the pages that state none (`walk.notes` says when
 every page stated its own). `readTime` reports the latest read time, where
 the read times came from (`source`: `pages`, `option`, or `mixed` when pages
 were dated from both), the same for each chain (`readTime.chains`), and in
@@ -879,7 +947,15 @@ filed under `checkpointKey` (the uuid derived from the org id). It also
 holds each entry to being a schema-registry entry of that org: no record id,
 a SCHEMA_REGISTERED, SCHEMA_IMPORTED or SCHEMA_DIGEST_MISMATCH entry type
 whose outcome the entry signs, the schema-event predicate and its subject,
-and the `org_id` it signs equal to `chainMetadata.orgId`. A stated
+and the `org_id` it signs equal to `chainMetadata.orgId`. Each row's payload
+is held to its signed statement: a payload key that is neither one the
+statement carries (under the name the predicate reads) nor one the Server
+writes unsigned on that entry type fails `CHAIN_PAYLOAD_BINDING_MISMATCH`.
+The unsigned ones (`publisherId`, `compatibility`, `registeredBy`,
+`importedBy`, and on a SCHEMA_DIGEST_MISMATCH entry `peerDigest`,
+`localDigest`, `peerHubId`, `recordId` and `operation`) are listed in
+`unsignedProjectionFields` as `payload.<key>`: nothing detects a change to
+one. A stated
 `checkpointKey` that is not the derived one fails the walk. A walk read from
 position 1 to its end is held to the first page's `total`, `expectedEntries`
 and `checkpointEvidence`, taken whole from that page. A walk that starts
@@ -887,10 +963,10 @@ above position 1 or stops early is a slice. Each page is read at its own
 `exportDate`, as on a bulk walk; a page that states none, with no
 `exportDate` option, is dated by the latest
 `checkpointEvidence.evidenceReadAt` the pages state (`source:
-'checkpoint_evidence'`). Anchor documents
-are judged through the block's `anchorsJudgedThroughIat`, with its
-`acknowledgedRewinds`, when the walk applies the block, and through the read
-time otherwise.
+'checkpoint_evidence'`). Anchor documents are judged through the `exportDate`
+you give, else the block's `anchorsJudgedThroughIat` when the walk applies
+the block, else the pages' read time, with the block's `acknowledgedRewinds`
+and those you give.
 
 The Server's own fields (`chainMetadata.hashChainValid` on a bulk page,
 `chainIntegrity` and its reason on a schema page) are reported under
@@ -902,6 +978,9 @@ has `verdict: null` and `empty: true`: nothing was verified.
 This package has no crypto of its own: it verifies through the host's Node
 runtime. An active OpenSSL FIPS provider carries no EdDSA, so **an Ed25519
 chain cannot be verified on a FIPS-locked host**. ES256 and ES384 chains can.
+A refusal names the algorithm the host refused, and a cause only when one is
+known (an active FIPS provider for Ed25519 or ML-DSA, a Node.js older than
+24.6.0 for ML-DSA).
 
 That is reported as `CHAIN_UNSUPPORTED_ALGORITHM`, never as a signature
 failure. The two are kept apart because "I could not check this" and "I

@@ -39,8 +39,10 @@ export type {
   VerifyChainOptions,
 } from './chain.js';
 
-export { NOT_A_RECORD_EXPORT, auditVaultExportKind, verifyAuditExport } from './audit-export.js';
+export { NOT_A_RECORD_EXPORT, auditVaultExportKind, capVerdict, verifyAuditExport } from './audit-export.js';
 export type {
+  VerdictCap,
+  VerdictCapReason,
   AuditExportEntryInput,
   RecordAuditExportInput,
   SigningKeyWindow,
@@ -153,6 +155,7 @@ export {
   runtimeCanCompute,
   looksLikeEd25519Key,
   describeUnsupportedAlgorithm,
+  hostRefusalCause,
   uncomputableAlgorithm,
   uncomputableAlgorithms,
   uncomputableNote,
@@ -248,7 +251,9 @@ export type { CheckpointCoverageReport, ExportAnchorsReport, ExportAnchorsWalkVi
 export { CONTENT_BOUND_ENTRY_TYPES, CONTENT_HASH_PATTERN, readComplianceRecords, verifyAttestations } from './attestation.js';
 export type { AttestationEntryReport, AttestationFinding, AttestationReport, AttestationEntryView, ComplianceRecordInput } from './attestation.js';
 export { verifyBulkExport } from './bulk-export.js';
-export type { BulkWalkQuery, VerifyBulkExportOptions, VerifyBulkExportResult } from './bulk-export.js';
+export type { BulkWalkChainSet, BulkWalkQuery, VerifyBulkExportOptions, VerifyBulkExportResult } from './bulk-export.js';
+export type { AcknowledgementSource } from './acknowledgements.js';
+export { walkOrder } from './export-pages.js';
 export { schemaCheckpointKey, verifySchemaChainExport } from './schema-chain-export.js';
 export type { VerifySchemaChainExportOptions, VerifySchemaChainExportResult } from './schema-chain-export.js';
 export type {

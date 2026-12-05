@@ -86,6 +86,13 @@ export interface ListedCheckpointView {
   tipEstablished: boolean;
   /** The latest signed iat judged (the walk's read time less one second), or null. */
   judgedThroughIat: number | null;
+  /**
+   * Whether `judgedThroughIat` comes from a read time the caller gave. A
+   * checkpoint above the last position held that is set aside on the pages'
+   * own unsigned read time, or on none, holds the verdict at best
+   * `unanchored` (`capped`).
+   */
+  readTimeGiven?: boolean;
 }
 
 export interface ListedCheckpointFinding {
@@ -110,8 +117,9 @@ export function judgeListedCheckpoints(
   keys: KeyRegistry,
   signingSince: string | null,
   view: ListedCheckpointView,
-): { heldTo: ChainHeldTo; findings: ListedCheckpointFinding[] } {
+): { heldTo: ChainHeldTo; findings: ListedCheckpointFinding[]; capped: string[] } {
   const findings: ListedCheckpointFinding[] = [];
+  const capped: string[] = [];
   const outcomes: ListedCheckpointOutcome[] = [];
   const byPosition = new Map(entries.map((e) => [e.chainPosition, e.payloadHash]));
   let best: { id: string | null; position: number; source: string } | null = null;
@@ -174,9 +182,15 @@ export function judgeListedCheckpoints(
     if (!view.tipEstablished) {
       out('not_comparable', `the checkpoint signs position ${P}, above position ${view.lastHeld}, the last the walk holds of this chain; the walk holds the chain in part, so entries above it are not in the walk.`);
     } else if (view.judgedThroughIat === null) {
-      out('not_comparable', `the checkpoint signs position ${P}, above position ${view.lastHeld}, the last the walk holds, and no read time was given, so entries written after the walk cannot be told from a cut. Give the time the last page was read to judge it.`);
+      out('not_comparable', `the checkpoint signs position ${P}, above position ${view.lastHeld}, the last the walk holds, and no read time is known, so entries written after the walk cannot be told from a cut, and the verdict reads at best not anchored. Give the time the last page was read as exportDate to judge it.`);
+      capped.push(`Listed checkpoint ${source} signs position ${P}, above position ${view.lastHeld}, the last the walk holds of chain ${chainKey}, and no read time is known. Give the time the last page was read as exportDate to judge it.`);
     } else if (iat === null || iat > view.judgedThroughIat) {
-      out('not_comparable', `the checkpoint signs position ${P} at iat ${String(iat)}, after ${view.judgedThroughIat}, the latest iat judged against the walk; it may cover entries written since.`);
+      if (view.readTimeGiven === true) {
+        out('not_comparable', `the checkpoint signs position ${P} at iat ${String(iat)}, after ${view.judgedThroughIat}, the latest iat judged against the walk; it may cover entries written since.`);
+      } else {
+        out('not_comparable', `the checkpoint signs position ${P}, above position ${view.lastHeld}, the last the walk holds, at iat ${String(iat)}, after ${view.judgedThroughIat}, the latest iat judged against the read time the pages state, which is unsigned: it is either entries written after the walk or a cut, and the verdict reads at best not anchored. Give the time the last page was read as exportDate to judge it.`);
+        capped.push(`Listed checkpoint ${source} signs position ${P}, above position ${view.lastHeld}, the last the walk holds of chain ${chainKey}, after the read time the pages state, which is unsigned. Give the time the last page was read as exportDate to judge it.`);
+      }
     } else {
       const detail = `the checkpoint signs position ${P} at iat ${iat}, before the walk was read, and the last entry the walk holds is at ${view.lastHeld}: entries ${view.lastHeld + 1} through ${P} were cut.`;
       findings.push({ position: view.lastHeld + 1, code: 'CHECKPOINT_ROW_MISSING', detail: `Listed checkpoint ${source}: ${detail}` });
@@ -195,7 +209,7 @@ export function judgeListedCheckpoints(
         ? `Held to position ${best.position} by signed checkpoint ${best.source}, and from there to position ${view.lastHeld} by the page content.`
         : `Held to position ${view.lastHeld} by the page content.`,
   };
-  return { heldTo, findings };
+  return { heldTo, findings, capped };
 }
 
 /** The sha256 of each listed envelope, for the anchor comparison's `same_bytes`. */

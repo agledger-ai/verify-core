@@ -34,10 +34,12 @@ export interface WalkAcknowledgements {
    * `platform-ops-chain`: the RESTORE_EPOCH entries of the platform-ops
    * chain the walk holds whole (a walk under a platform key), each verified
    * with its link. `checkpoint-evidence`: the schema chain's
-   * `checkpointEvidence.acknowledgedRewinds`. `none`: no acknowledgement is
+   * `checkpointEvidence.acknowledgedRewinds`. `given`: only those the
+   * caller gave (`acknowledgements`), each verified from its own envelope.
+   * The first two add those given to their own. `none`: no acknowledgement is
    * in reach, so none accounts for a disagreement.
    */
-  source: 'platform-ops-chain' | 'checkpoint-evidence' | 'none';
+  source: 'platform-ops-chain' | 'checkpoint-evidence' | 'given' | 'none';
   detail: string;
   items: Array<{ entryId: string | null; chainPosition: number; state: RewindAcknowledgement['state']; iat: number }>;
 }

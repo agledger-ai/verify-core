@@ -34,7 +34,9 @@ describe('verifyBulkExport: a whole walk', () => {
     expect(r.verdict).toBe('trusted');
     expect(r.valid).toBe(true);
     expect(r.empty).toBe(false);
-    expect(r.walk).toEqual({ pages: 8, entries: 69, complete: true, incomplete: [], notes: [] });
+    expect(r.walk).toEqual({ pages: 8, entries: 69, endsAtNullCursor: true, incomplete: [], notes: [], order: [0, 1, 2, 3, 4, 5, 6, 7] });
+    expect(r.chainSet.state).toBe('pages_only');
+    expect(r.capped).toEqual([]);
     expect(r.totalEntries).toBe(69);
     expect(r.verifiedEntries).toBe(69);
     expect(r.chains).toHaveLength(26);
@@ -72,7 +74,7 @@ describe('verifyBulkExport: a whole walk', () => {
     for (const input of [nd, nd.join('\n')]) {
       const r = verifyBulkExport(input, pinned);
       expect(r.verdict).toBe('trusted');
-      expect(r.walk).toMatchObject({ pages: 2, entries: 69, complete: true });
+      expect(r.walk).toMatchObject({ pages: 2, entries: 69, endsAtNullCursor: true });
       expect(r.chains.map((c) => [c.chainKey, c.extent, c.result.verdict])).toEqual(json.chains.map((c) => [c.chainKey, c.extent, c.result.verdict]));
     }
   });
@@ -81,20 +83,20 @@ describe('verifyBulkExport: a whole walk', () => {
     const last = walk().at(-1)!;
     const r = verifyBulkExport(last, pinned);
     expect(r.walk.pages).toBe(1);
-    expect(r.walk.complete).toBe(true);
+    expect(r.walk.endsAtNullCursor).toBe(true);
   });
 });
 
 describe('verifyBulkExport: chains the walk holds part of', () => {
   it('reads a walk that stops on a page with a nextCursor as incomplete, every chain a slice', () => {
     const r = verifyBulkExport(walk().slice(0, 1), pinned);
-    expect(r.walk.complete).toBe(false);
+    expect(r.walk.endsAtNullCursor).toBe(false);
     expect(r.walk.incomplete).toEqual(['The last page has a nextCursor: more entries follow it. Request the pages that follow and verify the whole walk.']);
     expect(r.chains.every((c) => c.extent === 'slice')).toBe(true);
     expect(r.verdict).toBe('unanchored');
     expect(chainOf(r, FIRST)).toMatchObject({ extent: 'slice', firstPosition: 1, lastPosition: 7 });
     expect(chainOf(r, FIRST).result.verdict).toBe('unanchored');
-    expect(chainOf(r, FIRST).sliceReason).toBe('The walk is not established as complete (see walk.incomplete), so the chain\'s tip is not established.');
+    expect(chainOf(r, FIRST).sliceReason).toBe('The walk does not end at a null nextCursor, or shows a page missing (see walk.incomplete), so the chain\'s tip is not established.');
   });
 
   it('reads a held-back last page as incomplete, naming the wait', () => {
@@ -103,7 +105,7 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
     const lastId = last.data.at(-1)!.id!;
     Object.assign(last, { hasMore: true, heldBack: true, retryAfterSeconds: 2, nextCursor: bulkCursor(lastId, { _org: '01a23f95-ffb9-7fd5-99db-01662f3642a7', agentId: '01a23f96-542a-7f2e-b7cc-dbb31732ca15' }) });
     const r = verifyBulkExport(pages, pinned);
-    expect(r.walk.complete).toBe(false);
+    expect(r.walk.endsAtNullCursor).toBe(false);
     expect(r.walk.incomplete[0]).toMatch(/^The last page was held back: .* after 2 seconds/);
     expect(r.verdict).toBe('unanchored');
   });
@@ -118,7 +120,7 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
 
   it('reads a from-filtered walk: the chain that starts above position 1 is a slice, the rest whole', () => {
     const r = verifyBulkExport(livePages('bulk-from'), pinned);
-    expect(r.walk.complete).toBe(true);
+    expect(r.walk.endsAtNullCursor).toBe(true);
     const slices = r.chains.filter((c) => c.extent === 'slice');
     expect(slices).toHaveLength(1);
     expect(slices[0]).toMatchObject({ chainKey: SPLIT, firstPosition: 2, lastPosition: 5 });
@@ -148,7 +150,7 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
 
   it('reads a to-filtered walk as slices: the cursors carry the bound', () => {
     const r = verifyBulkExport(livePages('bulk-to'), pinned);
-    expect(r.walk.complete).toBe(true);
+    expect(r.walk.endsAtNullCursor).toBe(true);
     expect(r.chains.every((c) => c.extent === 'slice')).toBe(true);
     expect(r.chains[0]!.sliceReason).toBe('The query reads entries written up to 2026-12-04T06:09:29.200Z (its to filter), so the chain\'s tip is not established.');
     expect(r.query).toMatchObject({ established: true, source: 'query_hash', filter: { to: '2026-12-04T06:09:29.200Z', from: null, limit: 20 } });
@@ -164,7 +166,7 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
   it('reads a page with no cursor whose queryHash names no filter without a time bound as slices: a to bound is not ruled out', () => {
     // The last page of the to-filtered walk, on its own: it was served under a to bound and carries no cursor.
     const r = verifyBulkExport(livePages('bulk-to').slice(-1), pinned);
-    expect(r.walk.complete).toBe(true);
+    expect(r.walk.endsAtNullCursor).toBe(true);
     expect(r.query).toMatchObject({ established: false, source: null, filter: null });
     expect(r.chains.every((c) => c.extent === 'slice' && (c.sliceReason ?? '').includes('do not establish the query'))).toBe(true);
     expect(r.verdict).toBe('unanchored');
@@ -186,6 +188,10 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
     expect(chainOf(r, SPLIT).result.verdict).toBe('unanchored');
     expect(chainOf(r, '01a23f9d-9eb1-7351-95c1-d4a95132ca82').extent).toBe('whole');
     expect(r.verdict).toBe('unanchored');
+    // The chain that starts above position 1 shows the first page missing.
+    expect(r.walk.endsAtNullCursor).toBe(false);
+    expect(r.walk.incomplete.join(' ')).toMatch(new RegExp(`Chain ${SPLIT} starts at position \\d+ on a walk with no from bound`));
+    expect(r.capped.map((c) => c.reason)).toContain('walk_not_read_to_end');
   });
 
   it('fails a missing position inside a chain CHAIN_POSITION_GAP', () => {
@@ -197,11 +203,22 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
     expect(r.brokenAt).toMatchObject({ chainKey: FIRST, code: 'CHAIN_POSITION_GAP' });
   });
 
-  it('reads pages out of order as not one walk', () => {
+  it('puts pages given out of order in walk order, and reads them as the walk', () => {
     const pages = walk();
-    [pages[2], pages[3]] = [pages[3]!, pages[2]!];
+    const ordered = verifyBulkExport(pages, pinned);
+    const shuffled = [pages[3]!, pages[7]!, pages[0]!, pages[5]!, pages[2]!, pages[6]!, pages[1]!, pages[4]!];
+    const r = verifyBulkExport(shuffled, pinned);
+    expect(r.walk.order).toEqual([2, 6, 4, 0, 7, 3, 5, 1]);
+    expect(r.walk.endsAtNullCursor).toBe(true);
+    expect(r.verdict).toBe('trusted');
+    expect(r.chains.map((c) => [c.chainKey, c.extent, c.result.verdict])).toEqual(ordered.chains.map((c) => [c.chainKey, c.extent, c.result.verdict]));
+  });
+
+  it('reads rows out of entry-id order inside a page as not one walk', () => {
+    const pages = walk();
+    pages[2]!.data.reverse();
     const r = verifyBulkExport(pages, pinned);
-    expect(r.walk.complete).toBe(false);
+    expect(r.walk.endsAtNullCursor).toBe(false);
     expect(r.walk.incomplete.some((s) => /not in the order the Server serves them/.test(s))).toBe(true);
     expect(r.verdict).not.toBe('trusted');
   });
@@ -217,7 +234,7 @@ describe('verifyBulkExport: chains the walk holds part of', () => {
     const pages = walk();
     const other = livePages('bulk-to')[0]!;
     const r = verifyBulkExport([pages[0]!, other], pinned);
-    expect(r.walk.complete).toBe(false);
+    expect(r.walk.endsAtNullCursor).toBe(false);
   });
 });
 
@@ -405,7 +422,9 @@ describe('verifyBulkExport: each page\'s own read time', () => {
     const { pages, row } = earlyPending();
     const r = verifyBulkExport(dated(pages, (i) => (i === 7 ? '2026-12-04T06:12:00Z' : '2026-12-04T17:26:00Z')), pinned);
     expect(r.verdict).toBe('failed');
-    expect(r.brokenAt).toMatchObject({ chainKey: row.recordId, position: row.position, code: 'BATCH_UNATTESTED' });
+    expect(chainOf(r, row.recordId).result.brokenAt).toMatchObject({ position: row.position, code: 'BATCH_UNATTESTED' });
+    // Page 8 states a read time before its own entries were signed.
+    expect(r.findings).toEqual([expect.objectContaining({ code: 'EXPORT_READ_TIME_INVALID', page: 8 })]);
     expect(r.readTime.undated).toEqual([]);
   });
 
@@ -445,10 +464,10 @@ describe('verifyBulkExport: each page\'s own read time', () => {
       return [JSON.stringify({ ...JSON.parse(meta!), ...fields }), ...rest].join('\n');
     };
     const ok = verifyBulkExport([edit(first!, { exportDate: '2026-12-04T17:00:00Z', hasMore: true }), edit(last!, { exportDate: '2026-12-04T17:26:00Z', hasMore: false })], pinned);
-    expect(ok.walk.complete).toBe(true);
+    expect(ok.walk.endsAtNullCursor).toBe(true);
     expect(ok.readTime).toMatchObject({ exportDate: '2026-12-04T17:26:00Z', source: 'pages' });
     const short = verifyBulkExport([edit(first!, {}), edit(last!, { hasMore: true })], pinned);
-    expect(short.walk.complete).toBe(false);
+    expect(short.walk.endsAtNullCursor).toBe(false);
     expect(short.walk.incomplete.some((s) => s.startsWith('Page 2 states hasMore true with nextCursor null'))).toBe(true);
   });
 });

@@ -26,9 +26,12 @@ function withCheckpoint(): RecordAuditExportInput {
   const rows = ndjson('audit_vault.ndjson').filter((r) => r['record_id'] === RECORD);
   const cp = ndjson('vault_checkpoints.ndjson').find((c) => c['record_id'] === RECORD);
   if (!cp) throw new Error('fixture: no checkpoint for the record');
+  // Read after the dump's rows were signed: the export's own metadata is another read's.
+  const readAfter = [...rows, cp].map((r) => Date.parse(r['created_at'] as string)).reduce((a, b) => Math.max(a, b));
   return {
     exportMetadata: {
       ...meta,
+      exportDate: new Date(readAfter + 2000).toISOString(),
       recordId: RECORD,
       totalEntries: rows.length,
       expectedEntries: null,

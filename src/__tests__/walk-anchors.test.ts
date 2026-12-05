@@ -15,6 +15,7 @@ import {
   JUDGED_THROUGH,
   objectKeyOf,
   PLATFORM_OPS,
+  acknowledgedRewind,
   restoreEpochEnvelope,
   type CheckpointSpec,
   type Finding,
@@ -115,6 +116,37 @@ describe('verifyBulkExport: anchor documents', () => {
     expect(r.anchors.verdicts[0]).toMatchObject({ kind: 'accounted', code: 'ANCHOR_CHAIN_CUT', acknowledgement: { chainPosition: 1, linkChecked: true } });
   });
 
+  it('accounts for the cut on an org admin\'s walk with acknowledgements given from a platform walk\'s pages or as items', () => {
+    const cut = doc(spec({ position: 5, tip: 'ab'.repeat(32) }));
+    const covered = [{ recordId: RECORD, lo: 3, hi: 5, finding: 'rewound' }];
+    const without = verifyBulkExport([page(recordRows())], { ...pin, anchorDocuments: [cut], exportDate: READ_AT });
+    expect(without.brokenAt).toMatchObject({ chainKey: RECORD, code: 'ANCHOR_CHAIN_CUT' });
+    expect(without.anchors.acknowledgements.detail).toMatch(/no platform-ops chain/);
+    const platformPage = page([epochRow(1, JUDGED_THROUGH - 10, covered)]);
+    const item = acknowledgedRewind(key, { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, RECORD);
+    for (const acknowledgements of [[platformPage], [[item]]]) {
+      const r = verifyBulkExport([page(recordRows())], { ...pin, anchorDocuments: [cut], exportDate: READ_AT, acknowledgements });
+      expect(r.verdict).toBe('trusted');
+      expect(r.anchors.acknowledgements).toMatchObject({ source: 'given', items: [{ chainPosition: 1, state: 'verified' }] });
+      expect(r.anchors.verdicts[0]).toMatchObject({ kind: 'accounted', code: 'ANCHOR_CHAIN_CUT', acknowledgement: { chainPosition: 1, linkChecked: false } });
+      expect(r.suppliedAcknowledgements).toMatchObject({ present: 1, verified: 1 });
+    }
+  });
+
+  it('judges an anchor above the last entry through the caller\'s read time over the page\'s own, which caps it', () => {
+    const above = doc(spec({ position: 5, tip: 'ab'.repeat(32), iat: JUDGED_THROUGH + 60 }));
+    const p = page(recordRows());
+    p.exportMetadata.exportDate = READ_AT;
+    const own = verifyBulkExport([p], { ...pin, anchorDocuments: [above] });
+    expect(own.valid).toBe(true);
+    expect(own.verdict).toBe('unanchored');
+    expect(own.capped.map((c) => c.reason)).toEqual(['read_time_not_given']);
+    const caller = verifyBulkExport([p], { ...pin, anchorDocuments: [above], exportDate: new Date((JUDGED_THROUGH + 120) * 1000).toISOString() });
+    expect(caller.brokenAt).toMatchObject({ chainKey: RECORD, code: 'ANCHOR_CHAIN_CUT', position: 5 });
+    expect(caller.anchors.judgedThroughSource).toBe('exportDate');
+    expect(() => verifyBulkExport([p], { exportDate: new Date((JUDGED_THROUGH - 100) * 1000).toISOString() })).toThrow(/is earlier than entry .* \(position 1 of record/);
+  });
+
   it('takes no acknowledgement from a platform-ops chain the walk holds in part', () => {
     const epoch = epochRow(2, JUDGED_THROUGH - 10, [{ recordId: RECORD, lo: 3, hi: 5, finding: 'rewound' }], 'cd'.repeat(32));
     const r = verifyBulkExport([page([epoch, ...recordRows()])], { anchorDocuments: [doc(spec({ position: 5, tip: 'ab'.repeat(32) }))], exportDate: READ_AT });
@@ -160,6 +192,9 @@ describe('verifyBulkExport: anchor documents', () => {
     const other = '7b0c1d9e-1111-4222-8333-944455556666';
     const r = verifyBulkExport([page(recordRows())], { anchorDocuments: [doc(spec({ chainKey: other })), { source: 'junk.json', document: { hello: 1 } }] });
     expect(r.valid).toBe(true);
+    // An org admin's walk with no listing cannot say whether it serves that chain.
+    expect(r.chainSet).toMatchObject({ state: 'undecided' });
+    expect(r.capped.map((c) => c.reason)).toContain('chain_set_undecided');
     expect(r.anchors.verdicts).toEqual(expect.arrayContaining([
       expect.objectContaining({ chainKey: other, kind: 'not_comparable', reason: 'chain_not_held' }),
       expect.objectContaining({ chainKey: null, kind: 'not_comparable', reason: 'not_an_anchor_document' }),
@@ -226,6 +261,16 @@ describe('verifyBulkExport: listed signed checkpoints', () => {
     expect(r.verdict).toBe('trusted');
   });
 
+  it('reads a walk that does not end at a null nextCursor at best unanchored, even with every chain held by a signed checkpoint', () => {
+    const p = { ...page(recordRows()), hasMore: true, nextCursor: 'opaque-cursor' };
+    const r = verifyBulkExport([p], { checkpoints: listed(listedRow(spec({ position: 3, tip: tip(3) }))), ...pin });
+    expect(r.chains[0]).toMatchObject({ extent: 'whole', heldTo: { by: 'signed_checkpoint', position: 3 } });
+    expect(r.walk.endsAtNullCursor).toBe(false);
+    expect(r.valid).toBe(true);
+    expect(r.verdict).toBe('unanchored');
+    expect(r.capped.map((c) => c.reason)).toEqual(['walk_not_read_to_end']);
+  });
+
   it('fails CHECKPOINT_HASH_MISMATCH when the entry at the checkpoint\'s position is not the tip it signs', () => {
     const r = verifyBulkExport([page(recordRows())], { checkpoints: listed(listedRow(spec({ tip: 'ab'.repeat(32) }))) });
     expect(r.verdict).toBe('failed');
@@ -255,10 +300,33 @@ describe('verifyBulkExport: listed signed checkpoints', () => {
     expect(r.chains[0]!.heldTo.by).toBe('page_content');
   });
 
-  it('notes checkpoints of chains the walk does not hold, and refuses a malformed option', () => {
-    const r = verifyBulkExport([page(recordRows())], { checkpoints: listed(listedRow(spec({ chainKey: '7b0c1d9e-1111-4222-8333-944455556666' }))) });
-    expect(r.valid).toBe(true);
-    expect(r.walk.notes.join(' ')).toMatch(/1 listed checkpoint is filed under chains the walk holds no entry of/);
+  it('fails a chain an org listing names that the walk holds no entry of, signed before the read, and refuses a malformed option', () => {
+    const other = '7b0c1d9e-1111-4222-8333-944455556666';
+    const cp = listedRow(spec({ chainKey: other }));
+    const before = verifyBulkExport([page(recordRows())], pin);
+    expect(before.verdict).toBe('trusted');
+    expect(before.chainSet).toMatchObject({ state: 'pages_only', missing: [] });
+    const r = verifyBulkExport([page(recordRows())], { ...pin, checkpoints: listed(cp), exportDate: READ_AT });
+    expect(r.verdict).toBe('failed');
+    expect(r.findings).toEqual([expect.objectContaining({ code: 'CHECKPOINT_ROW_MISSING', page: 0 })]);
+    expect(r.findings[0]!.detail).toMatch(new RegExp(`holds no entry of chain ${other}, and its query serves it`));
+    expect(r.chainSet).toMatchObject({ state: 'held_to_listing', missing: [other], undecided: [] });
+    // With no read time the checkpoint may be of entries written after the walk: not anchored, not trusted.
+    const untimed = verifyBulkExport([page(recordRows())], { ...pin, checkpoints: listed(cp) });
+    expect(untimed.valid).toBe(true);
+    expect(untimed.verdict).toBe('unanchored');
+    expect(untimed.capped.map((c) => c.reason)).toEqual(['read_time_not_given']);
+    // Signed after the caller's read time: outside the walk, and nothing holds the verdict.
+    const later = verifyBulkExport([page(recordRows())], { ...pin, checkpoints: listed(listedRow(spec({ chainKey: other, iat: JUDGED_THROUGH + 50 }))), exportDate: READ_AT });
+    expect(later.verdict).toBe('trusted');
+    // A platform listing on an org admin's walk: the chain may be another org's.
+    const platform = verifyBulkExport([page(recordRows())], { ...pin, checkpoints: listed(cp, { ...listedRow(spec({ chainKey: PLATFORM_OPS })), chain: 'admin' }), exportDate: READ_AT });
+    expect(platform.valid).toBe(true);
+    expect(platform.verdict).toBe('unanchored');
+    expect(platform.chainSet.state).toBe('undecided');
+    expect(platform.chainSet.undecided.map((u) => u.chainKey)).toContain(other);
+    expect(platform.chainSet.outside.map((u) => u.chainKey)).toContain(PLATFORM_OPS);
+    expect(platform.capped.map((c) => c.reason)).toContain('chain_set_undecided');
     expect(() => verifyBulkExport([page(recordRows())], { checkpoints: {} as never })).toThrow(/checkpoints must be an array/);
     expect(() => verifyBulkExport([page(recordRows())], { checkpoints: [{}] as never })).toThrow(/checkpoints\[0\] is not/);
   });
@@ -268,8 +336,11 @@ describe('verifySchemaChainExport: anchor documents', () => {
   it('judges by the checkpoint block\'s anchorsJudgedThroughIat on a walk that applies it, and reads another chain\'s document as not held', () => {
     const pages = livePages('schema-json');
     const block = pages[0]!.chainMetadata.checkpointEvidence as Record<string, unknown>;
+    const own = verifySchemaChainExport(pages, { anchorDocuments: [doc(spec())] });
+    expect(own.anchors).toMatchObject({ judgedThroughIat: block['anchorsJudgedThroughIat'], judgedThroughSource: 'checkpointEvidence' });
+    // The caller's read time takes precedence over the block's, which is unsigned.
     const r = verifySchemaChainExport(pages, { anchorDocuments: [doc(spec())], exportDate: '2026-12-04T18:00:00Z' });
-    expect(r.anchors).toMatchObject({ judgedThroughIat: block['anchorsJudgedThroughIat'], judgedThroughSource: 'checkpointEvidence' });
+    expect(r.anchors).toMatchObject({ judgedThroughIat: Date.parse('2026-12-04T18:00:00Z') / 1000 - 1, judgedThroughSource: 'exportDate' });
     expect(r.anchors.acknowledgements.source).toBe('checkpoint-evidence');
     expect(r.anchors.verdicts[0]).toMatchObject({ chainKey: RECORD, reason: 'chain_not_held' });
     expect(r.chains[0]!.heldTo).toMatchObject({ by: 'page_content', position: 8 });
@@ -277,9 +348,10 @@ describe('verifySchemaChainExport: anchor documents', () => {
 
   it('judges a slice that does not apply the block by the walk\'s read time, with no acknowledgement in reach', () => {
     // The first page alone holds positions 1 to 3, short of the checkpoint the block embeds at 6.
-    const r = verifySchemaChainExport(livePages('schema-json').slice(0, 1), { anchorDocuments: [doc(spec())], exportDate: READ_AT });
+    expect(() => verifySchemaChainExport(livePages('schema-json').slice(0, 1), { exportDate: READ_AT })).toThrow(/exportDate .* is earlier than entry .* \(position 1 of the schema chain\), signed at iat/);
+    const r = verifySchemaChainExport(livePages('schema-json').slice(0, 1), { anchorDocuments: [doc(spec())], exportDate: '2026-12-04T18:00:00Z' });
     expect(r.chains[0]!.extent).toBe('slice');
-    expect(r.anchors).toMatchObject({ judgedThroughIat: JUDGED_THROUGH, judgedThroughSource: 'exportDate' });
+    expect(r.anchors).toMatchObject({ judgedThroughIat: Date.parse('2026-12-04T18:00:00Z') / 1000 - 1, judgedThroughSource: 'exportDate' });
     expect(r.anchors.acknowledgements.source).toBe('none');
   });
 });

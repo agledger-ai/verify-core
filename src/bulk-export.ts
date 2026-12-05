@@ -34,14 +34,18 @@
  * anchors are judged through the latest page's.
  */
 import { createHash } from 'node:crypto';
-import type { AnchorDocumentInput, AnchorVerdict, RewindAcknowledgement } from './anchors.js';
-import { signedRecordId, verifyExportChain, type ChainReading, type RecordAuditExportInput, type VerifyExportOptions, type VerifyExportResult } from './audit-export.js';
+import { anchorDocumentIat, compareCheckpointAnchors, verifyRewindAcknowledgements, type AnchorDocumentInput, type AnchorVerdict, type RewindAcknowledgement } from './anchors.js';
+import { readAcknowledgementSources, type AcknowledgementSource } from './acknowledgements.js';
+import { signedRecordId, verifyExportChain, type ChainReading, type RecordAuditExportInput, type VerdictCap, type VerifyExportOptions, type VerifyExportResult } from './audit-export.js';
+import type { KeyRegistry } from './chain.js';
+import { decodeSignedClaim } from './claim.js';
+import { rfc3339Ms } from './instant.js';
+import { schemaCheckpointKey } from './schema-chain-export.js';
 import { PLATFORM_OPS_CHAIN_KEY } from './history-seal.js';
 import { assertKnownOptions } from './options.js';
 import { deepEqual } from './primitives.js';
 import {
   assertWalkAnchorDocuments,
-  chainNotHeldVerdict,
   groupAnchorDocuments,
   judgedThroughOf,
   judgedThroughSourceOf,
@@ -50,7 +54,7 @@ import {
   walkAnchorsReport,
   type WalkAcknowledgements,
 } from './walk-anchors.js';
-import { listedEnvelopeShas, type ChainHeldTo, type VaultCheckpointsPage } from './walk-checkpoints.js';
+import { judgeListedCheckpoints, listedEnvelopeShas, type ChainHeldTo, type VaultCheckpointRow, type VaultCheckpointsPage } from './walk-checkpoints.js';
 import {
   assertExportDate,
   capSlice,
@@ -61,6 +65,8 @@ import {
   isRecord,
   latestReadTime,
   mergePageMetadata,
+  assertWalkReadAfterSigned,
+  pageReadTimeFindings,
   pageReadTimes,
   positionRange,
   readPages,
@@ -86,24 +92,54 @@ export interface VerifyBulkExportOptions extends Pick<VerifyExportOptions, 'publ
    * chain the walk holds in part, an anchor outside the run it holds reads
    * `chain_held_in_part`. Acknowledgements of lost history are the
    * RESTORE_EPOCH entries of the platform-ops chain, when the walk holds that
-   * chain whole (a walk under a platform key); otherwise none is in reach.
+   * chain whole (a walk under a platform key), and those `acknowledgements`
+   * gives.
+   *
+   * A document of a chain the walk holds no entry of is held to the walk's
+   * query as a listed checkpoint is (`checkpoints`, `chainSet`): inside it,
+   * one that verifies under a trusted key and was signed before the read
+   * fails ANCHOR_CHAIN_CUT unless an acknowledgement accounts for it.
    */
   anchorDocuments?: ReadonlyArray<AnchorDocumentInput>;
+  /**
+   * Acknowledgements of lost history the walk does not carry, as
+   * `VerifyExportOptions.acknowledgements` takes them: record exports, pages
+   * of a walk under a platform key, or `acknowledgedRewinds` items. An org
+   * admin's walk leaves out the platform-ops chain that holds them.
+   */
+  acknowledgements?: ReadonlyArray<AcknowledgementSource>;
   /**
    * Pages of `GET /v1/audit-vault/checkpoints`. Each listed checkpoint filed
    * under a chain the walk holds is verified (claim, key, signature, key
    * window) and held to the entry at its position; one at the last position
    * the walk holds holds the chain's end there (`chains[].heldTo`). A
    * disagreement fails the chain: CHECKPOINT_HASH_MISMATCH, or
-   * CHECKPOINT_ROW_MISSING for one signed before `exportDate` above the
+   * CHECKPOINT_ROW_MISSING for one signed before the read time above the
    * last entry of a chain whose tip the walk establishes.
+   *
+   * A listed checkpoint of a chain the walk holds no entry of is held to the
+   * walk's query (`chainSet`): one inside it that verifies under a trusted
+   * key and was signed before the read fails CHECKPOINT_ROW_MISSING (the
+   * walk left out a chain it serves); one outside it (another org's chain on
+   * an org admin's walk, a schema chain, another record under a recordId
+   * filter, a checkpoint signed after the caller's read time) is not
+   * compared; one the pages cannot place either way holds the verdict at
+   * best `unanchored`.
    */
   checkpoints?: ReadonlyArray<VaultCheckpointsPage>;
   /**
-   * When the last page of the walk was read (RFC 3339), for pages that state
-   * no read time of their own: a page from a Server before 4.0.0 carries no
-   * `exportMetadata.exportDate`. A page that states one is read at its own,
-   * whatever this says; `readTime` reports which source dated each chain.
+   * When the last page of the walk was read (RFC 3339). Anchors and listed
+   * checkpoints are judged through it, less one second, in place of the
+   * pages' own `exportMetadata.exportDate`, which nothing signs: one above
+   * the last entry held of its chain that is set aside as signed after the
+   * read on the pages' own read time, or on none, holds the verdict at best
+   * `unanchored` (`capped`). A time earlier than the signed iat of an entry
+   * the pages hold throws `TypeError` naming the entry.
+   *
+   * For batched entries, a page that states its own read time is read at
+   * it, whatever this says; this dates the pages that state none (a page
+   * from a Server before 4.0.0). `readTime` reports which source dated each
+   * chain.
    *
    * A batched entry that carries no inclusion proof is read as waiting for
    * its batch head when it was written within `BATCH_PENDING_GRACE_SECONDS`
@@ -132,6 +168,35 @@ export interface VerifyBulkExportResult extends ExportWalkResultBase {
    * so a chain's tip is established only on a walk whose query is.
    */
   query: BulkWalkQuery;
+  /**
+   * Whether the set of chains the walk holds was held to anything signed.
+   * The pages state where each ends and nothing about where it began, so
+   * the chains of the walk are the ones these pages hold, unless a listed
+   * checkpoint (`checkpoints`) or an anchor document of another chain shows
+   * one missing.
+   * - `pages_only`: nothing was given to hold the set to.
+   * - `held_to_listing`: every listed checkpoint and anchor document of a
+   *   chain the walk holds no entry of was placed inside or outside the
+   *   walk's query; one inside it that was signed before the read is a
+   *   failure (`missing`).
+   * - `undecided`: some could not be placed (`undecided`), and the verdict
+   *   reads at best `unanchored`.
+   */
+  chainSet: BulkWalkChainSet;
+  /** The acknowledgements `acknowledgements` gave, each verified from its own envelope. */
+  suppliedAcknowledgements: VerifyExportResult['suppliedAcknowledgements'];
+}
+
+/** What held the set of chains a bulk walk holds. */
+export interface BulkWalkChainSet {
+  state: 'pages_only' | 'held_to_listing' | 'undecided';
+  detail: string;
+  /** Chains a signed checkpoint inside the walk's query names that the walk holds no entry of. */
+  missing: string[];
+  /** Chains the walk holds no entry of whose checkpoints could not be placed inside or outside its query, each with why. */
+  undecided: Array<{ chainKey: string; reason: string }>;
+  /** Chains the walk holds no entry of whose checkpoints are outside its query, by why. */
+  outside: Array<{ chainKey: string; reason: string }>;
 }
 
 /** The query a bulk walk was served under. */
@@ -148,7 +213,7 @@ export interface BulkWalkQuery {
   detail: string;
 }
 
-const OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'anchorDocuments', 'checkpoints', 'exportDate'] as const satisfies ReadonlyArray<keyof VerifyBulkExportOptions>;
+const OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'anchorDocuments', 'checkpoints', 'exportDate', 'acknowledgements'] as const satisfies ReadonlyArray<keyof VerifyBulkExportOptions>;
 
 /** The keyset position before every entry: the cursor an empty first page returns. */
 const UUIDV7_ORIGIN = '00000000-0000-7000-8000-000000000000';
@@ -176,10 +241,12 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
   assertExportDate('verifyBulkExport', options.exportDate);
   assertWalkAnchorDocuments('verifyBulkExport', options.anchorDocuments);
   const listed = readCheckpointPages('verifyBulkExport', options.checkpoints);
+  const suppliedSources = readAcknowledgementSources('verifyBulkExport', options.acknowledgements);
   const read = readPages<BulkExportPage>(pages, 'bulk', 'verifyBulkExport');
   if (read.length === 0) throw new TypeError('verifyBulkExport: the input holds no page.');
+  assertWalkReadAfterSigned('verifyBulkExport', options.exportDate, read.map((r) => r.page));
   const merged = mergePageMetadata(read.map((r) => r.page));
-  const findings: ExportWalkFinding[] = [...merged.findings];
+  const findings: ExportWalkFinding[] = [...merged.findings, ...pageReadTimeFindings(read.map((r) => r.page))];
   const incomplete: string[] = [];
   const notes: string[] = [];
 
@@ -259,6 +326,19 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       }
     }
   });
+  const query = walkQuery(read.map((r) => r.page), groups);
+  // Whether the walk reaches its end as one walk: what establishes each
+  // chain's tip.
+  const tailComplete = incomplete.length === 0;
+  // A chain that starts above position 1 on a walk with no from bound shows
+  // a page missing before the one it starts on. That leaves the tips of the
+  // other chains where they were, and the walk is still not every page.
+  if (query.established && query.filter?.from == null) {
+    for (const [chainKey, group] of groups) {
+      const first = positionRange([...group.values()])?.first ?? 1;
+      if (first > 1) incomplete.push(`Chain ${chainKey} starts at position ${first} on a walk with no from bound: the page${first === 2 ? '' : 's'} holding position${first === 2 ? '' : 's'} 1${first === 2 ? '' : ` to ${first - 1}`} of it ${first === 2 ? 'is' : 'are'} missing.`);
+    }
+  }
   const complete = incomplete.length === 0;
   const entries = [...groups.values()].reduce((sum, g) => sum + g.size, 0);
   const readTimes = pageReadTimes(read.map((r) => r.page), options.exportDate, notes);
@@ -267,7 +347,6 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
     notes.push(`exportDate ${options.exportDate} was given, and every page states its own read time (exportMetadata.exportDate): each page was read at its own.`);
   }
   const rowReadTimes = (rows: readonly ExportPageRow[]): PageReadTime[] => rows.map((r) => readTimes[rowPage.get(r) ?? -1] ?? { exportDate: null, source: null });
-  const query = walkQuery(read.map((r) => r.page), groups);
   if (query.filter?.to != null) upTo = query.filter.to;
 
   // Each chain's run and what the walk establishes about its ends.
@@ -277,8 +356,8 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
     const rows = [...group.values()];
     const range = positionRange(rows);
     const start = range?.first ?? 1;
-    const tip = !complete
-      ? 'The walk is not established as complete (see walk.incomplete), so the chain\'s tip is not established.'
+    const tip = !tailComplete
+      ? 'The walk does not end at a null nextCursor, or shows a page missing (see walk.incomplete), so the chain\'s tip is not established.'
       : upTo !== null
         ? `The query reads entries written up to ${upTo} (its to filter), so the chain's tip is not established.`
         : !query.established
@@ -308,8 +387,14 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
   }
 
   const documents = groupAnchorDocuments(options.anchorDocuments);
-  const judgedThroughIat = judgedThroughOf(walkRead.exportDate);
+  // The caller's read time first: the pages' own is unsigned.
+  const readTimeGiven = options.exportDate !== undefined;
+  const judgedThroughIat = judgedThroughOf(readTimeGiven ? options.exportDate : walkRead.exportDate);
   const options$ = chainOptions(options);
+  let registry: { keys: KeyRegistry; signingSince: string | null } | null = null;
+  const captureKeys = (keys: KeyRegistry, signingSince: string | null): void => {
+    registry ??= { keys, signingSince };
+  };
   const verifyPlan = (plan: Plan, acknowledgements: readonly RewindAcknowledgement[]): { result: VerifyExportResult; heldTo: ChainHeldTo } => {
     const docs = documents.byChain.get(plan.chainKey);
     const rowsListed = listed?.get(plan.chainKey) ?? [];
@@ -318,14 +403,16 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       ...(plan.slice !== undefined ? { slice: plan.slice } : {}),
       entryReadTimes: rowReadTimes(plan.rows).map((t) => t.exportDate),
       identity: (list) => recordChainIdentity(plan.doc.exportMetadata.recordId, list),
+      keys: captureKeys,
       anchors: {
         judgedThroughIat,
+        readTimeGiven,
         ...(plan.sliceReason !== undefined ? { heldInPart: { ...(plan.first > 1 ? { firstHeld: plan.first } : {}), ...(plan.tipOpen ? { lastHeld: plan.last } : {}), reason: plan.sliceReason } } : {}),
         acknowledgements,
         checkpoints: listedEnvelopeShas(rowsListed),
       },
       ...(rowsListed.length > 0
-        ? { listedCheckpoints: { rows: rowsListed, view: { firstHeld: plan.first, lastHeld: plan.last, tipEstablished: !plan.tipOpen, judgedThroughIat }, report: (h: ChainHeldTo) => { heldTo = h; } } }
+        ? { listedCheckpoints: { rows: rowsListed, view: { firstHeld: plan.first, lastHeld: plan.last, tipEstablished: !plan.tipOpen, judgedThroughIat, readTimeGiven }, report: (h: ChainHeldTo) => { heldTo = h; } } }
         : {}),
     };
     const result = verifyExportChain(plan.doc, { ...options$, ...(docs !== undefined ? { anchorDocuments: docs } : {}) }, reading);
@@ -338,6 +425,15 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
   let acknowledgements: RewindAcknowledgement[] = [];
   let ackSource: WalkAcknowledgements;
   const ops = plans.find((p) => p.chainKey === PLATFORM_OPS_CHAIN_KEY);
+  // Acknowledgements the caller gave, verified once under the walk's keys.
+  let supplied = verifyRewindAcknowledgements(undefined, PLATFORM_OPS_CHAIN_KEY, new Map(), null, true);
+  supplied = { ...supplied, report: { ...supplied.report, applicability: 'skipped_no_input' } };
+  const firstPlan = plans[0];
+  if (suppliedSources.length > 0 && firstPlan !== undefined) {
+    if (registry === null) verifyPlan(firstPlan, []);
+    const reg = registry as { keys: KeyRegistry; signingSince: string | null } | null;
+    if (reg !== null) supplied = verifyRewindAcknowledgements(suppliedSources.map((x) => x.item), PLATFORM_OPS_CHAIN_KEY, reg.keys, reg.signingSince, true);
+  }
   if (ops === undefined) {
     ackSource = { source: 'none', items: [], detail: 'The walk holds no platform-ops chain (a walk under an org admin key leaves it out), so no acknowledgement of lost history is in reach and none accounts for a disagreement.' };
   } else {
@@ -356,6 +452,16 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       results.set(ops.chainKey, documents.byChain.has(ops.chainKey) && acknowledgements.length > 0 ? verifyPlan(ops, acknowledgements) : firstRun);
     }
   }
+  if (supplied.acknowledgements.length > 0) {
+    acknowledgements = [...acknowledgements, ...supplied.acknowledgements];
+    const given = `${supplied.acknowledgements.length} acknowledgement${supplied.acknowledgements.length === 1 ? '' : 's'} given (acknowledgements), each verified from its own envelope; ${supplied.acknowledgements.length === 1 ? 'its' : 'their'} link in the platform-ops chain is established only by a dump of that chain.`;
+    ackSource = {
+      source: ackSource.source === 'none' ? 'given' : ackSource.source,
+      items: [...ackSource.items, ...supplied.acknowledgements.map((a) => ({ entryId: a.entryId, chainPosition: a.chainPosition, state: a.state, iat: a.iat }))],
+      detail: ackSource.source === 'none' ? given : `${ackSource.detail} ${given}`,
+    };
+  }
+  findings.push(...supplied.findings.map((f) => ({ code: f.code, page: 0, detail: f.detail })));
 
   const chains: ExportChainResult[] = [];
   const verdicts: Array<AnchorVerdict & { chainKey: string | null }> = documents.unreadable.map((v) => ({ ...v, chainKey: null }));
@@ -376,14 +482,25 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       result: sliceReason === undefined ? result : capSlice(result),
     });
   }
-  for (const [chainKey, docs] of documents.byChain) {
-    if (groups.has(chainKey)) continue;
-    for (const d of docs) verdicts.push(chainNotHeldVerdict(chainKey, d, ops === undefined ? 'The walk holds no platform-ops chain, so it is a walk of one org\'s chains or of part of the vault.' : 'The walk read no entry of it.'));
+  const walkCaps: VerdictCap[] = [];
+  if (!complete) {
+    walkCaps.push({ reason: 'walk_not_read_to_end', detail: `The walk does not end at a null nextCursor, or shows a page missing: ${incomplete.join(' ')}` });
   }
-  if (listed !== null) {
-    const other = [...listed.entries()].filter(([key]) => !groups.has(key)).reduce((sum, [, list]) => sum + list.length, 0);
-    if (other > 0) notes.push(`${other} listed checkpoint${other === 1 ? ' is' : 's are'} filed under chains the walk holds no entry of, and ${other === 1 ? 'was' : 'were'} not compared.`);
-  }
+  const chainSet = judgeUnheldChains({
+    pages: read.map((r) => r.page),
+    groups,
+    listed,
+    documents: documents.byChain,
+    query,
+    registry,
+    judgedThroughIat,
+    readTimeGiven,
+    acknowledgements,
+    holdsPlatformOps: ops !== undefined,
+  });
+  findings.push(...chainSet.findings);
+  verdicts.push(...chainSet.verdicts);
+  walkCaps.push(...chainSet.caps);
   // Options are refused the same way whether or not the walk holds an entry.
   if (chains.length === 0) verifyExportChain({ exportMetadata: { recordId: UUIDV7_ORIGIN, exportFormatVersion: '2.0', canonicalization: 'RFC8949-CDE' }, entries: [] }, options$, {});
 
@@ -392,7 +509,7 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
     ...walkResult({
       chains,
       findings,
-      walk: { pages: read.length, entries, complete, incomplete, notes },
+      walk: { pages: read.length, entries, endsAtNullCursor: complete, incomplete, notes, order: read.map((r) => r.given) },
       readTime: {
         exportDate: walkRead.exportDate,
         source: walkRead.source,
@@ -404,18 +521,216 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       anchors: walkAnchorsReport({
         given: (options.anchorDocuments?.length ?? 0) > 0,
         judgedThroughIat,
-        judgedThroughSource: judgedThroughIat === null ? null : judgedThroughSourceOf(walkRead.latestSource),
+        judgedThroughSource: judgedThroughIat === null ? null : readTimeGiven ? 'exportDate' : judgedThroughSourceOf(walkRead.latestSource),
         acknowledgements: ackSource,
         verdicts,
       }),
       unsignedFields: merged.unsignedFields,
+      capped: walkCaps,
     }),
+    chainSet: chainSet.report,
+    suppliedAcknowledgements: supplied.report,
     serverStatement: { hashChainValid: read.map(({ page }) => (typeof page.chainMetadata.hashChainValid === 'boolean' ? page.chainMetadata.hashChainValid : null)) },
     query,
   };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The window either side of a key's validity the Server's clock may stray by; a checkpoint signed this close to a to bound may cover entries after it. */
+const TO_BOUND_SKEW_SECONDS = 300;
+
+/** A chain key's kind, from the uuid the checkpoints sign: a version-8 uuid is a derived schema-chain key (record ids are UUIDv7). */
+function chainKindOf(chainKey: string): 'platform-ops' | 'schema' | 'record' {
+  if (chainKey === PLATFORM_OPS_CHAIN_KEY) return 'platform-ops';
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-8/i.test(chainKey) ? 'schema' : 'record';
+}
+
+/**
+ * Hold the listed checkpoints and anchor documents of chains the walk holds
+ * no entry of to the walk's query.
+ *
+ * Whose chains the walk serves: a walk under a platform key (its pages carry
+ * `bulkExports`, or it holds the platform-ops chain) serves every record
+ * chain and the platform-ops chain; a walk under an org admin key (`bulkExport`)
+ * serves that org's record chains, which an org admin's listing of
+ * `GET /v1/audit-vault/checkpoints` names (a listing naming no platform-ops
+ * checkpoint and one schema chain); schema chains are never in the bulk
+ * export. A `recordId` filter serves that chain alone. Then each checkpoint:
+ * under a `to` bound, one signed more than `TO_BOUND_SKEW_SECONDS` before it
+ * is inside the query, one signed later cannot be placed; an `agentId` or
+ * `from` filter, or a query the pages do not establish, places none.
+ *
+ * Inside the query, a listed checkpoint is judged as one above the last
+ * position of a chain the walk holds whole would be (`judgeListedCheckpoints`
+ * at last position 0), and an anchor document is compared as with a chain of
+ * which nothing is held. One the walk cannot place: an acknowledgement that
+ * accounts for it still does; otherwise the verdict reads at best
+ * `unanchored`. A check this host refused to compute is one it cannot place.
+ */
+function judgeUnheldChains(input: {
+  pages: readonly BulkExportPage[];
+  groups: ReadonlyMap<string, unknown>;
+  listed: Map<string, Array<{ row: VaultCheckpointRow; source: string }>> | null;
+  documents: ReadonlyMap<string, AnchorDocumentInput[]>;
+  query: BulkWalkQuery;
+  registry: { keys: KeyRegistry; signingSince: string | null } | null;
+  judgedThroughIat: number | null;
+  readTimeGiven: boolean;
+  acknowledgements: readonly RewindAcknowledgement[];
+  holdsPlatformOps: boolean;
+}): { report: BulkWalkChainSet; findings: ExportWalkFinding[]; verdicts: Array<AnchorVerdict & { chainKey: string | null }>; caps: VerdictCap[] } {
+  const { listed, documents, query, registry } = input;
+  const findings: ExportWalkFinding[] = [];
+  const verdicts: Array<AnchorVerdict & { chainKey: string | null }> = [];
+  const caps: VerdictCap[] = [];
+  const missing = new Set<string>();
+  const undecided = new Map<string, string>();
+  const outside = new Map<string, string>();
+  const keys = new Set<string>([...(listed?.keys() ?? []), ...documents.keys()].filter((k) => k !== '' && !input.groups.has(k)));
+  if (listed === null && documents.size === 0) {
+    return { report: { state: 'pages_only', detail: 'No checkpoint listing or anchor document was given, so the chains of the walk are the ones these pages hold: a page states the cursor it ends at and nothing about where it began.', missing: [], undecided: [], outside: [] }, findings, verdicts, caps };
+  }
+
+  // Whose chains the walk serves.
+  const platformWalk = input.holdsPlatformOps || input.pages.some((p) => Array.isArray(p.bulkExports));
+  const orgWalk = !platformWalk && input.pages.some((p) => isRecord(p.bulkExport));
+  const listingRows = listed === null ? [] : [...listed.entries()];
+  const schemaKeys = new Set(listingRows.map(([k]) => k).filter((k) => chainKindOf(k) === 'schema'));
+  const platformListing = listingRows.some(([k, rows]) => k === PLATFORM_OPS_CHAIN_KEY || rows.some((r) => r.row.chain === 'admin')) || schemaKeys.size > 1;
+  const orgListing = listed !== null && !platformListing;
+  let walkOrg: string | null = null;
+  for (const p of input.pages) {
+    const c = decodeCursor(p.nextCursor);
+    if (c !== null && typeof c['_org'] === 'string') { walkOrg = c['_org']; break; }
+  }
+  const listingOfAnotherOrg = orgListing && walkOrg !== null && schemaKeys.size === 1 && !schemaKeys.has(schemaCheckpointKey(walkOrg).toLowerCase());
+  const filter = query.filter;
+  const toMs = filter?.to != null ? rfc3339Ms(filter.to) : NaN;
+
+  /** Where one chain stands before any one checkpoint's time is read. */
+  const chainPlace = (chainKey: string): { place: 'in' | 'out' | 'undecided'; why: string } => {
+    const kind = chainKindOf(chainKey);
+    if (kind === 'schema') return { place: 'out', why: 'a schema chain, which the bulk export does not serve' };
+    if (!query.established || filter === null) return { place: 'undecided', why: 'the pages do not establish the walk\'s query' };
+    if (filter.recordId !== null) {
+      return chainKey === filter.recordId.toLowerCase() ? { place: 'in', why: '' } : { place: 'out', why: `the walk's query reads record ${filter.recordId} alone` };
+    }
+    if (kind === 'platform-ops') {
+      if (platformWalk) return { place: 'in', why: '' };
+      return orgWalk ? { place: 'out', why: 'the platform-ops chain, which a walk under an org admin key does not serve' } : { place: 'undecided', why: 'the pages do not show whether the walk was read under a platform key, which serves the platform-ops chain' };
+    }
+    if (!platformWalk) {
+      if (!orgListing) return { place: 'undecided', why: 'the walk is not shown to be under a platform key, and the listing given is not one org\'s, so whether the walk serves this chain is not established' };
+      if (listingOfAnotherOrg) return { place: 'undecided', why: 'the listing given is of another org than the walk' };
+      if (!listed?.has(chainKey)) return { place: 'undecided', why: 'an anchor document of a chain the org listing does not name, which may be another org\'s' };
+    }
+    if (filter.agentId !== null) return { place: 'undecided', why: `the walk's query reads entries of agent ${filter.agentId} alone, and the pages do not show whose this chain's are` };
+    if (filter.from !== null) return { place: 'undecided', why: `the walk's query reads entries written from ${filter.from}, and a checkpoint does not say when the entries it signs were written` };
+    return { place: 'in', why: '' };
+  };
+  /** One checkpoint, by its signed iat, under a to bound. */
+  const timePlace = (iat: number | null): { place: 'in' | 'undecided'; why: string } => {
+    if (Number.isNaN(toMs)) return { place: 'in', why: '' };
+    if (iat !== null && (iat + TO_BOUND_SKEW_SECONDS) * 1000 < toMs) return { place: 'in', why: '' };
+    return { place: 'undecided', why: `the walk's query reads entries written before ${String(filter?.to)}, and the checkpoint was signed at iat ${String(iat)}, too close to it or after it to tell whether it signs entries the query leaves out` };
+  };
+
+  for (const chainKey of keys) {
+    const place = chainPlace(chainKey);
+    const rows = listed?.get(chainKey) ?? [];
+    const docs = documents.get(chainKey) ?? [];
+    if (place.place === 'out') {
+      outside.set(chainKey, place.why);
+      for (const d of docs) verdicts.push({ chainKey, kind: 'not_comparable', reason: 'chain_not_held', source: d.source, ...(d.objectKey !== undefined ? { objectKey: d.objectKey } : {}), position: null, iat: null, keyId: null, unsignedDisagreements: [], detail: `${d.source}: a checkpoint of chain ${chainKey}, which the walk holds no entry of: ${place.why}.` });
+      continue;
+    }
+    if (registry === null) {
+      undecided.set(chainKey, 'the walk holds no entry, so no key was read to verify its checkpoints under');
+      continue;
+    }
+    // Split by each checkpoint's time under a to bound.
+    const split = <T>(items: readonly T[], iatOf: (t: T) => number | null): { inside: T[]; unplaced: T[]; why: string } => {
+      const inside: T[] = [];
+      const unplaced: T[] = [];
+      let why = place.why;
+      for (const it of items) {
+        const t = place.place === 'in' ? timePlace(iatOf(it)) : { place: 'undecided' as const, why: place.why };
+        if (t.place === 'in') inside.push(it);
+        else { unplaced.push(it); why = t.why; }
+      }
+      return { inside, unplaced, why };
+    };
+    const rowIat = (r: { row: VaultCheckpointRow }): number | null => (typeof r.row.coseSign1 === 'string' ? decodeSignedClaim(Buffer.from(r.row.coseSign1, 'base64'))?.iat ?? null : null);
+    const rowSplit = split(rows, rowIat);
+    const docSplit = split(docs, anchorDocumentIat);
+    const view = { firstHeld: 1, lastHeld: 0, tipEstablished: true, judgedThroughIat: input.judgedThroughIat, readTimeGiven: input.readTimeGiven };
+    const refused = (code: string): boolean => code === 'CHAIN_UNSUPPORTED_ALGORITHM';
+    let unplacedHere = false;
+
+    // Listed checkpoints.
+    for (const [part, list] of [['in', rowSplit.inside], ['undecided', rowSplit.unplaced]] as const) {
+      if (list.length === 0) continue;
+      const judged = judgeListedCheckpoints(chainKey, list, [], registry.keys, registry.signingSince, view);
+      if (part === 'in') for (const c of judged.capped) caps.push({ reason: 'read_time_not_given', detail: c });
+      else if (judged.capped.length > 0) unplacedHere = true;
+      for (const f of judged.findings) {
+        if (part === 'in' && !refused(f.code)) {
+          if (f.code === 'CHECKPOINT_ROW_MISSING' || f.code === 'ANCHOR_CHAIN_CUT') missing.add(chainKey);
+          findings.push({ code: f.code, page: 0, detail: `${f.detail} The walk holds no entry of chain ${chainKey}, and its query serves it.` });
+        } else unplacedHere = true;
+      }
+    }
+    // Anchor documents.
+    for (const [part, list] of [['in', docSplit.inside], ['undecided', docSplit.unplaced]] as const) {
+      if (list.length === 0) continue;
+      const cmp = compareCheckpointAnchors(list, { chainKey, entries: [], lastEntryPosition: null, judgedThroughIat: input.judgedThroughIat, readTimeGiven: input.readTimeGiven }, registry.keys, input.acknowledgements);
+      // On a chain the walk cannot place, what holds the verdict is that, not the read time.
+      if (part === 'in') for (const c of cmp.capped) caps.push({ reason: 'read_time_not_given', detail: c });
+      for (const v of cmp.verdicts) {
+        const unplaced = v.kind === 'disagree'
+          || (v.kind === 'not_comparable' && (v.reason === 'no_read_time' || (v.reason === 'signed_after_read' && !input.readTimeGiven)));
+        if (unplaced && part === 'undecided') {
+          unplacedHere = true;
+          verdicts.push({ chainKey, kind: 'not_comparable', reason: 'chain_not_held', source: v.source, ...(v.objectKey !== undefined ? { objectKey: v.objectKey } : {}), position: v.position, iat: v.iat, keyId: v.keyId, unsignedDisagreements: v.unsignedDisagreements, detail: `${v.source}: a checkpoint of chain ${chainKey}, which the walk holds no entry of, and which the walk cannot place inside or outside its query (${docSplit.why}); were it inside, ${v.detail.replace(/^[^:]*: /, '')}` });
+        } else {
+          verdicts.push({ ...v, chainKey });
+        }
+      }
+      for (const f of cmp.findings) {
+        if (part === 'in' && !refused(f.code)) {
+          if (f.code === 'CHECKPOINT_ROW_MISSING' || f.code === 'ANCHOR_CHAIN_CUT') missing.add(chainKey);
+          findings.push({ code: f.code, page: 0, detail: `${f.detail} The walk holds no entry of chain ${chainKey}, and its query serves it.` });
+        } else unplacedHere = true;
+      }
+    }
+    if (unplacedHere) undecided.set(chainKey, rowSplit.unplaced.length > 0 ? rowSplit.why : docSplit.unplaced.length > 0 ? docSplit.why : 'a check of its checkpoint this host could not compute');
+  }
+  for (const [chainKey, why] of undecided) {
+    caps.push({ reason: 'chain_set_undecided', detail: `The walk holds no entry of chain ${chainKey}, and a checkpoint signs entries of it that the walk cannot place inside or outside its query: ${why}.` });
+  }
+  const state: BulkWalkChainSet['state'] = undecided.size > 0 ? 'undecided' : 'held_to_listing';
+  const counted = keys.size;
+  const detail = state === 'undecided'
+    ? `${undecided.size} of the ${counted} chain${counted === 1 ? '' : 's'} named by a listed checkpoint or anchor document that the walk holds no entry of could not be placed inside or outside the walk's query, so the set of chains the walk holds is not established.`
+    : missing.size > 0
+      ? `${missing.size} chain${missing.size === 1 ? '' : 's'} inside the walk's query ${missing.size === 1 ? 'has' : 'have'} a signed checkpoint and no entry in the walk: the walk left ${missing.size === 1 ? 'it' : 'them'} out.`
+      : counted === 0
+        ? 'Every chain named by a listed checkpoint or anchor document is one the walk holds.'
+        : `Every chain named by a listed checkpoint or anchor document that the walk holds no entry of is outside its query, or has no checkpoint signed before the read (${counted} chain${counted === 1 ? '' : 's'}).`;
+  return {
+    report: {
+      state,
+      detail,
+      missing: [...missing],
+      undecided: [...undecided].map(([chainKey, reason]) => ({ chainKey, reason })),
+      outside: [...outside].map(([chainKey, reason]) => ({ chainKey, reason })),
+    },
+    findings,
+    verdicts,
+    caps,
+  };
+}
 
 /** The bulk export's largest page. */
 const MAX_LIMIT = 500;

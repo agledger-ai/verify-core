@@ -28,7 +28,7 @@
  */
 import { createHash } from 'node:crypto';
 import { rfc3339Ms } from './instant.js';
-import { declaredKeyAlgorithm, isFipsActive, judgingKeyStatements, resolveKeyAlgorithm, runtimeCanCompute, signatureShape, verifySignatureBytes, type KeyAlgorithm } from './primitives.js';
+import { declaredKeyAlgorithm, hostRefusalCause, judgingKeyStatements, resolveKeyAlgorithm, runtimeCanCompute, signatureShape, verifySignatureBytes, type KeyAlgorithm } from './primitives.js';
 
 export const FEDERATION_WIRE_SCHEME = 'agledger.federation.v2';
 
@@ -183,9 +183,8 @@ function signatureSpelling(alg: KeyAlgorithm): string {
 
 /** Why this host cannot compute `alg`, for a line that says nothing was verified. */
 function cannotCompute(alg: KeyAlgorithm): string {
-  return alg.name === 'Ed25519'
-    ? 'this host cannot compute Ed25519 (an active OpenSSL FIPS provider carries no EdDSA)'
-    : `this host cannot compute ${alg.name}${alg.name.startsWith('ML-DSA') && isFipsActive() ? ' (the OpenSSL FIPS provider active on this host did not compute it)' : ''}`;
+  const cause = hostRefusalCause(alg.name);
+  return `this host cannot compute ${alg.name}${cause === null ? '' : ` (${cause})`}`;
 }
 
 const INSTANT_US = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;

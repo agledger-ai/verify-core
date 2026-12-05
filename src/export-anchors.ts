@@ -114,6 +114,8 @@ export function verifyCheckpointCoverage(
 export interface ExportAnchorsWalkView {
   /** The latest signed iat judged when the evidence block states no `anchorsJudgedThroughIat`; null for none. */
   judgedThroughIat: number | null;
+  /** `judgedThroughIat` comes from the caller's read time, and takes precedence over the evidence block's. */
+  readTimeGiven?: boolean;
   /** The run the walk holds, when it holds the chain in part. */
   heldInPart?: AnchorChainView['heldInPart'];
   /** Acknowledgements of lost history read beside the export's own (a walk's platform-ops chain). */
@@ -136,11 +138,18 @@ export function verifyExportAnchors(
   keys: KeyRegistry,
   signingSince: string | null,
   walk?: ExportAnchorsWalkView,
+  caller?: { judgedThroughIat: number },
 ): { anchors: ExportAnchorsReport; acknowledgedRewinds: AcknowledgementReport; findings: ExportEvidenceFinding[] } {
   const ev = isRecord(evidence) ? evidence : {};
   const acks = verifyRewindAcknowledgements(ev['acknowledgedRewinds'], chainKey, keys, signingSince);
   const stated = ev['anchorsJudgedThroughIat'];
-  const judged = typeof stated === 'number' && Number.isSafeInteger(stated) ? stated : walk?.judgedThroughIat ?? null;
+  // The caller's read time first: the block's and the pages' are unsigned.
+  const readTimeGiven = caller !== undefined || walk?.readTimeGiven === true;
+  const judged = caller !== undefined
+    ? caller.judgedThroughIat
+    : walk?.readTimeGiven === true
+      ? walk.judgedThroughIat
+      : typeof stated === 'number' && Number.isSafeInteger(stated) ? stated : walk?.judgedThroughIat ?? null;
   const cp = isRecord(ev['checkpoint']) ? ev['checkpoint'] : null;
   const cpAt = cp !== null && Number.isSafeInteger(cp['chainPosition']) ? cp['chainPosition'] as number : null;
   const cpSha = cp !== null && typeof cp['coseSign1'] === 'string' ? sha256Hex(Buffer.from(cp['coseSign1'], 'base64')) : null;
@@ -152,6 +161,7 @@ export function verifyExportAnchors(
       entries,
       lastEntryPosition: held,
       judgedThroughIat: judged,
+      readTimeGiven,
       checkpoints: [...(cpAt !== null && cpSha !== null ? [{ chainPosition: cpAt, coseSign1Sha256: cpSha }] : []), ...(walk?.checkpoints ?? [])],
       ...(walk?.heldInPart !== undefined ? { heldInPart: walk.heldInPart } : {}),
     },

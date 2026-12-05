@@ -35,6 +35,7 @@
  * `skipped` signature, reduced coverage rather than a break.
  */
 import {
+  hostRefusalCause,
   buildPredicateForRow,
   decodeCoseSign1,
   decodePredicate,
@@ -1067,7 +1068,7 @@ function checkAgentSignature(
       entry,
       result,
       'CHAIN_UNSUPPORTED_ALGORITHM',
-      `Agent signature for cert ${certLabel} could not be checked: this host cannot compute ${agentKeyAlgorithm(spki)?.name ?? 'the cert key\'s algorithm'}${agentKeyAlgorithm(spki)?.name === 'Ed25519' ? ' (an active OpenSSL FIPS provider carries no EdDSA)' : ''}. Not verified, and not tamper evidence.`,
+      `Agent signature for cert ${certLabel} could not be checked: this host cannot compute ${refusedAgentAlgorithm(spki)}. Not verified, and not tamper evidence.`,
     );
   }
   return failAfterSignature(
@@ -1753,4 +1754,12 @@ export function distrustAccounts(key: VerificationKey, writtenAt: unknown): bool
     return bound !== null && isInstant(writtenAt) && rfc3339Ms(writtenAt) < instantMs(bound);
   }
   return placeInKeyWindow(key, writtenAt, 'Artifact').placement === 'accounted';
+}
+
+/** The cert key's algorithm this host refused, with why when that is known. */
+function refusedAgentAlgorithm(spki: Parameters<typeof agentKeyAlgorithm>[0]): string {
+  const name = agentKeyAlgorithm(spki)?.name;
+  if (name === undefined) return 'the cert key\'s algorithm';
+  const cause = hostRefusalCause(name);
+  return cause === null ? name : `${name} (${cause})`;
 }

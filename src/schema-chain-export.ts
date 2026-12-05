@@ -48,6 +48,8 @@ import {
   type ExportWalkInput,
   type ExportWalkResultBase,
   type SchemaChainExportPage,
+  assertWalkReadAfterSigned,
+  pageReadTimeFindings,
 } from './export-pages.js';
 import {
   assertWalkAnchorDocuments,
@@ -81,14 +83,18 @@ export interface VerifySchemaChainExportOptions extends Pick<VerifyExportOptions
    */
   checkpoints?: ReadonlyArray<VaultCheckpointsPage>;
   /**
-   * When the last page of the walk was read (RFC 3339), for pages that state
-   * no read time of their own (`exportMetadata.exportDate`, which a Server
-   * from 4.0.0 writes on every page). A page that states none, with no
-   * option, is dated by the latest
-   * `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state. See
-   * `VerifyBulkExportOptions.exportDate`.
+   * When the last page of the walk was read (RFC 3339). Anchors and listed
+   * checkpoints are judged through it, less one second, in place of the
+   * first page's `anchorsJudgedThroughIat` and the pages' own read times,
+   * none of which is signed; see `VerifyBulkExportOptions.exportDate`. For
+   * batched entries it dates the pages that state no read time of their own
+   * (`exportMetadata.exportDate`, which a Server from 4.0.0 writes on every
+   * page); a page that states none, with no option, is dated by the latest
+   * `chainMetadata.checkpointEvidence.evidenceReadAt` the pages state.
    */
   exportDate?: string;
+  /** Acknowledgements of lost history the walk does not carry; see `VerifyExportOptions.acknowledgements`. */
+  acknowledgements?: VerifyExportOptions['acknowledgements'];
 }
 
 /** The result of `verifySchemaChainExport`. */
@@ -112,11 +118,65 @@ export interface VerifySchemaChainExportResult extends ExportWalkResultBase {
   serverStatement: { chainIntegrity: boolean | null; chainIntegrityReason: string | null; brokenAtPosition: number | null; total: number | null };
 }
 
-const OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'anchorDocuments', 'checkpoints', 'exportDate'] as const satisfies ReadonlyArray<keyof VerifySchemaChainExportOptions>;
+const OPTIONS = ['publicKeys', 'requireKeyId', 'requireSuppliedKeys', 'trustAnchors', 'distrustedKeys', 'agentKeys', 'federationKeys', 'allowAfterRetirement', 'expectedEntryCount', 'anchorDocuments', 'checkpoints', 'exportDate', 'acknowledgements'] as const satisfies ReadonlyArray<keyof VerifySchemaChainExportOptions>;
 
 const SCHEMA_CHECKPOINT_NAMESPACE = 'agledger:schema-chain-checkpoint:v1';
 
 const SCHEMA_EVENT_PREDICATE = 'https://agledger.ai/predicates/schema-event/v1';
+
+/**
+ * The payload keys of a schema-chain entry the signed schema-event predicate
+ * carries, each under the first of its names the payload holds: `orgId` as
+ * org_id, the schema type, version and manifest digest under any of their
+ * names, and `source`; with `on_behalf_of` and `traceparent`, which the
+ * envelope carries.
+ */
+const SIGNED_PAYLOAD_KEYS: ReadonlyArray<readonly string[]> = [
+  ['orgId'],
+  ['type', 'schemaType', 'schema_type'],
+  ['version', 'schemaVersion', 'schema_version'],
+  ['manifestDigest', 'manifest_digest'],
+  ['source'],
+  ['on_behalf_of'],
+  ['traceparent'],
+];
+
+/**
+ * The payload keys the Server writes on each schema-chain entry type that
+ * nothing signs: the registry's own bookkeeping, kept in the row's payload
+ * and not in the predicate. Listed in `unsignedProjectionFields` as
+ * `payload.<key>`, so the report says a change to one is not detected.
+ */
+const UNSIGNED_PAYLOAD_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
+  SCHEMA_REGISTERED: new Set(['publisherId', 'compatibility', 'registeredBy']),
+  SCHEMA_IMPORTED: new Set(['publisherId', 'importedBy']),
+  SCHEMA_DIGEST_MISMATCH: new Set(['publisherId', 'peerDigest', 'localDigest', 'peerHubId', 'recordId', 'operation']),
+};
+
+/**
+ * A schema-chain row's payload keys outside what the entry signs and what the
+ * Server writes unsigned on its entry type: a key added to the payload, or a
+ * second name of a signed field beside the one the predicate reads.
+ */
+function unexpectedPayloadKeys(entryType: string, payload: Record<string, unknown>): string[] {
+  const allowed = new Set(UNSIGNED_PAYLOAD_KEYS[entryType] ?? []);
+  for (const names of SIGNED_PAYLOAD_KEYS) {
+    const used = names.find((n) => payload[n] !== undefined && payload[n] !== null) ?? names.find((n) => n in payload);
+    if (used !== undefined) allowed.add(used);
+  }
+  return Object.keys(payload).filter((k) => !allowed.has(k));
+}
+
+/** The `payload.<key>` names of the unsigned payload keys the rows carry. */
+function unsignedPayloadFields(rows: readonly ExportPageRow[]): string[] {
+  const out = new Set<string>();
+  for (const row of rows) {
+    const known = typeof row.entryType === 'string' ? UNSIGNED_PAYLOAD_KEYS[row.entryType] : undefined;
+    if (known === undefined || !isRecord(row.payload)) continue;
+    for (const k of Object.keys(row.payload)) if (known.has(k)) out.add(`payload.${k}`);
+  }
+  return [...out].sort();
+}
 
 const OUTCOME: Readonly<Record<string, string>> = {
   SCHEMA_REGISTERED: 'REGISTERED',
@@ -163,6 +223,7 @@ export function verifySchemaChainExport(
   const read = readPages<SchemaChainExportPage>(pages, 'schema-chain', 'verifySchemaChainExport');
   const first = read[0]?.page;
   if (first === undefined) throw new TypeError('verifySchemaChainExport: the input holds no page.');
+  assertWalkReadAfterSigned('verifySchemaChainExport', options.exportDate, read.map((r) => r.page));
   const statedOrgId = typeof first.chainMetadata.orgId === 'string' ? first.chainMetadata.orgId : null;
   read.forEach(({ page }, i) => {
     const orgId = typeof page.chainMetadata.orgId === 'string' ? page.chainMetadata.orgId : null;
@@ -171,7 +232,7 @@ export function verifySchemaChainExport(
     }
   });
   const merged = mergePageMetadata(read.map((r) => r.page));
-  const findings: ExportWalkFinding[] = [...merged.findings];
+  const findings: ExportWalkFinding[] = [...merged.findings, ...pageReadTimeFindings(read.map((r) => r.page))];
   const incomplete: string[] = [];
   const notes: string[] = [];
 
@@ -274,10 +335,12 @@ export function verifySchemaChainExport(
   const chains: ExportChainResult[] = [];
   let options$: VerifyExportOptions = chainOptions(options);
   const documents = groupAnchorDocuments(options.anchorDocuments);
-  const walkJudged = judgedThroughOf(exportDate);
+  // The caller's read time first: the pages' own, and the block's, are unsigned.
+  const readTimeGiven = options.exportDate !== undefined;
+  const walkJudged = judgedThroughOf(readTimeGiven ? options.exportDate : exportDate);
   const verdicts: Array<AnchorVerdict & { chainKey: string | null }> = documents.unreadable.map((v) => ({ ...v, chainKey: null }));
   let judgedThroughIat = walkJudged;
-  let judgedThroughSource: WalkAnchorsReport['judgedThroughSource'] = walkJudged === null ? null : judgedThroughSourceOf(walkRead.latestSource);
+  let judgedThroughSource: WalkAnchorsReport['judgedThroughSource'] = walkJudged === null ? null : readTimeGiven ? 'exportDate' : judgedThroughSourceOf(walkRead.latestSource);
   let acknowledgements: WalkAcknowledgements = { source: 'none', items: [], detail: 'The walk applies no checkpointEvidence block, so no acknowledgement of lost history is in reach and none accounts for a disagreement.' };
   if (rows.length > 0) {
     const slice = !complete;
@@ -320,14 +383,14 @@ export function verifySchemaChainExport(
     const sliceReason = slice
       ? [
           start > 1 ? `The walk holds positions ${start} to ${range?.last ?? start}; ${start === 2 ? 'position 1 is' : `positions 1 to ${start - 1} are`} not in it.` : null,
-          tipOpen ? 'The walk is not established as complete (see walk.incomplete), so the chain\'s tip is not established.' : null,
+          tipOpen ? 'The walk does not end at a null nextCursor, or shows a page missing (see walk.incomplete), so the chain\'s tip is not established.' : null,
         ].filter((x) => x !== null).join(' ')
       : undefined;
     const evidence = doc.exportMetadata.checkpointEvidence;
     const blockJudged = isRecord(evidence) && typeof evidence['anchorsJudgedThroughIat'] === 'number' && Number.isSafeInteger(evidence['anchorsJudgedThroughIat'])
       ? evidence['anchorsJudgedThroughIat']
       : null;
-    if (blockJudged !== null) {
+    if (blockJudged !== null && !readTimeGiven) {
       judgedThroughIat = blockJudged;
       judgedThroughSource = 'checkpointEvidence';
     }
@@ -342,15 +405,21 @@ export function verifySchemaChainExport(
       identity: (list) => schemaChainIdentity(checkpointKey, statedOrgId, list),
       anchors: {
         judgedThroughIat: walkJudged,
+        readTimeGiven,
         ...(sliceReason !== undefined ? { heldInPart: { ...(start > 1 ? { firstHeld: first$ } : {}), ...(tipOpen ? { lastHeld: last$ } : {}), reason: sliceReason } } : {}),
         checkpoints: listedEnvelopeShas(rowsListed),
       },
       ...(rowsListed.length > 0
-        ? { listedCheckpoints: { rows: rowsListed, view: { firstHeld: first$, lastHeld: last$, tipEstablished: !tipOpen, judgedThroughIat: blockJudged ?? walkJudged }, report: (h: ChainHeldTo) => { heldTo = h; } } }
+        ? { listedCheckpoints: { rows: rowsListed, view: { firstHeld: first$, lastHeld: last$, tipEstablished: !tipOpen, judgedThroughIat: readTimeGiven ? walkJudged : blockJudged ?? walkJudged, readTimeGiven }, report: (h: ChainHeldTo) => { heldTo = h; } } }
         : {}),
     };
     const docs = documents.byChain.get(checkpointKey);
-    const result: VerifyExportResult = verifyExportChain(doc, { ...options$, ...(docs !== undefined ? { anchorDocuments: docs } : {}) }, reading);
+    const result: VerifyExportResult = verifyExportChain(doc, {
+      ...options$,
+      ...(docs !== undefined ? { anchorDocuments: docs } : {}),
+      ...(options.acknowledgements !== undefined ? { acknowledgements: options.acknowledgements } : {}),
+      ...(readTimeGiven ? { exportDate: options.exportDate } : {}),
+    }, reading);
     for (const v of result.anchors.verdicts) verdicts.push({ ...v, chainKey: checkpointKey });
     // A run from position 1 that reaches a signed checkpoint is whole through it.
     const whole = !slice || (start === 1 && heldTo.by === 'signed_checkpoint');
@@ -384,7 +453,7 @@ export function verifySchemaChainExport(
     ...walkResult({
       chains,
       findings,
-      walk: { pages: read.length, entries: rows.length, complete, incomplete, notes },
+      walk: { pages: read.length, entries: rows.length, endsAtNullCursor: complete, incomplete, notes, order: read.map((r) => r.given) },
       readTime: {
         exportDate,
         source: walkRead.source,
@@ -394,7 +463,8 @@ export function verifySchemaChainExport(
         }),
       },
       anchors: walkAnchorsReport({ given: (options.anchorDocuments?.length ?? 0) > 0, judgedThroughIat, judgedThroughSource, acknowledgements, verdicts }),
-      unsignedFields: merged.unsignedFields,
+      unsignedFields: [...merged.unsignedFields, ...unsignedPayloadFields(rows)],
+      capped: complete ? [] : [{ reason: 'walk_not_read_to_end', detail: `The walk does not end at a null nextCursor, or shows a page missing: ${incomplete.join(' ')}` }],
     }),
     orgId,
     orgIdSource: signedOrg !== undefined ? 'signed' : 'stated',
@@ -480,6 +550,13 @@ function schemaChainIdentity(
     }
     if (!same(org, statedOrgId)) {
       return fail(`The entry signs ${label(org)}, and chainMetadata.orgId states ${label(statedOrgId)}: the unsigned metadata was edited, or the entry is another chain's.`);
+    }
+    const payload = raw['payload'];
+    if (isRecord(payload)) {
+      const extra = unexpectedPayloadKeys(entryType as string, payload);
+      if (extra.length > 0) {
+        return fail(`The entry's payload carries ${extra.map((k) => JSON.stringify(k)).join(', ')}, which the signed statement does not carry and the Server does not write on a ${String(entryType)} entry: the payload was edited.`);
+      }
     }
   }
   return { recordId: checkpointKey };

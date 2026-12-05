@@ -116,7 +116,7 @@ function assertWalk(v: Vector, r: VerifyBulkExportResult | VerifySchemaChainExpo
     if (v.brokenAt !== undefined) expect(r.brokenAt?.position).toBe(v.brokenAt);
     if (v.brokenChain !== undefined) expect(r.brokenAt?.chainKey).toBe(v.brokenChain);
   }
-  if (v.expectWalkComplete !== undefined) expect(r.walk.complete).toBe(v.expectWalkComplete);
+  if (v.expectWalkComplete !== undefined) expect(r.walk.endsAtNullCursor).toBe(v.expectWalkComplete);
   if (v.expectChains !== undefined) {
     const held = r.chains.map((c) => ({ chainKey: c.chainKey, firstPosition: c.firstPosition, lastPosition: c.lastPosition, entries: c.result.totalEntries }));
     const order = (a: { chainKey: string }, b: { chainKey: string }): number => a.chainKey.localeCompare(b.chainKey);
