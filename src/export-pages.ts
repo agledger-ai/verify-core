@@ -201,6 +201,14 @@ export interface ExportWalkReport {
   order: number[];
   /** What was not checked about the walk, and why. */
   notes: string[];
+  /**
+   * Which pages state the cursor they were requested with
+   * (`exportMetadata.cursor`, Server 4.0.0): `all`, `some` (itself a reason
+   * in `incomplete`), or `none` (a Server before 4.0.0), where a page missing
+   * between two given pages shows only where something signed names what it
+   * held.
+   */
+  cursors: 'all' | 'some' | 'none';
 }
 
 /**
@@ -558,6 +566,12 @@ export function cursorLinkReasons(pages: ReadonlyArray<Record<string, unknown>>,
     else if (cursor !== before) reasons.push(`Page ${n} was requested with a cursor other than page ${i}'s nextCursor: a page between them is missing, or the pages are not one walk.`);
   });
   return reasons;
+}
+
+/** Which of the pages state the cursor they were requested with. */
+export function cursorsStated(pages: ReadonlyArray<Record<string, unknown>>): 'all' | 'some' | 'none' {
+  const stated = pages.filter((p) => requestCursor(p) !== undefined).length;
+  return stated === 0 ? 'none' : stated === pages.length ? 'all' : 'some';
 }
 
 /** Throw `TypeError` on an `exportDate` that is not a strict RFC 3339 instant. */

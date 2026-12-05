@@ -35,7 +35,7 @@ describe('verifySchemaChainExport: a whole walk', () => {
     expect(r.kind).toBe('schema-chain');
     expect(r.verdict).toBe('trusted');
     expect(r.valid).toBe(true);
-    expect(r.walk).toEqual({ pages: 3, entries: 8, endsAtNullCursor: true, incomplete: [], notes: [NO_CURSOR], order: [0, 1, 2] });
+    expect(r.walk).toEqual({ pages: 3, entries: 8, endsAtNullCursor: true, incomplete: [], notes: [NO_CURSOR], order: [0, 1, 2], cursors: 'none' });
     expect(r).toMatchObject({ orgId: ORG, orgIdSource: 'signed', checkpointKey: KEY, totalEntries: 8, verifiedEntries: 8 });
     expect(r.chains).toHaveLength(1);
     const chain = r.chains[0]!;

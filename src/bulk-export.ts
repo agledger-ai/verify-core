@@ -59,7 +59,7 @@ import {
   assertExportDate,
   capSlice,
   chainOptions,
-  cursorLinkReasons, decodeCursor,
+  cursorLinkReasons, cursorsStated, decodeCursor,
   entryOfRow,
   heldByPages,
   isRecord,
@@ -170,10 +170,9 @@ export interface VerifyBulkExportResult extends ExportWalkResultBase {
   query: BulkWalkQuery;
   /**
    * Whether the set of chains the walk holds was held to anything signed.
-   * The pages state where each ends and nothing about where it began, so
-   * the chains of the walk are the ones these pages hold, unless a listed
-   * checkpoint (`checkpoints`) or an anchor document of another chain shows
-   * one missing.
+   * The pages' cursors are unsigned, so the chains of the walk are the
+   * ones these pages hold, unless a listed checkpoint (`checkpoints`) or an
+   * anchor document of another chain shows one missing.
    * - `pages_only`: nothing was given to hold the set to.
    * - `held_to_listing`: every listed checkpoint and anchor document of a
    *   chain the walk holds no entry of was placed inside or outside the
@@ -334,6 +333,7 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
     }
   });
   incomplete.push(...cursorLinkReasons(read.map((r) => r.page as unknown as Record<string, unknown>), notes));
+  const cursors = cursorsStated(read.map((r) => r.page as unknown as Record<string, unknown>));
   const query = walkQuery(read.map((r) => r.page), groups);
   // Whether the walk reaches its end as one walk: what establishes each
   // chain's tip.
@@ -523,7 +523,7 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
     ...walkResult({
       chains,
       findings,
-      walk: { pages: read.length, entries, endsAtNullCursor: complete, incomplete, notes, order: read.map((r) => r.given) },
+      walk: { pages: read.length, entries, endsAtNullCursor: complete, incomplete, notes, order: read.map((r) => r.given), cursors },
       readTime: {
         exportDate: walkRead.exportDate,
         source: walkRead.source,
@@ -603,7 +603,7 @@ function judgeUnheldChains(input: {
   const outside = new Map<string, string>();
   const keys = new Set<string>([...(listed?.keys() ?? []), ...documents.keys()].filter((k) => k !== '' && !input.groups.has(k)));
   if (listed === null && documents.size === 0) {
-    return { report: { state: 'pages_only', detail: 'No checkpoint listing or anchor document was given, so the chains of the walk are the ones these pages hold: a page states the cursor it ends at and nothing about where it began.', missing: [], undecided: [], outside: [] }, findings, verdicts, caps };
+    return { report: { state: 'pages_only', detail: 'No checkpoint listing or anchor document was given, so the chains of the walk are the ones these pages hold: a chain whose every page is missing shows only where something signed names it.', missing: [], undecided: [], outside: [] }, findings, verdicts, caps };
   }
 
   // Whose chains the walk serves.

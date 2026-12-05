@@ -22,7 +22,7 @@ describe('a bulk walk whose pages state their cursor', () => {
   it('reads every page linked as one walk, with no note', () => {
     const r = verifyBulkExport(bulk(), pinned);
     expect(r.verdict).toBe('trusted');
-    expect(r.walk).toMatchObject({ endsAtNullCursor: true, incomplete: [], notes: [] });
+    expect(r.walk).toMatchObject({ endsAtNullCursor: true, incomplete: [], notes: [], cursors: 'all' });
   });
 
   it('puts pages given in any order in walk order by their cursors', () => {
@@ -65,12 +65,13 @@ describe('a bulk walk whose pages state their cursor', () => {
     pages[2] = { ...pages[2]!, exportMetadata: meta };
     const r = verifyBulkExport(pages, pinned);
     expect(r.walk.incomplete).toContain('Page 3 states no cursor it was requested with, and other pages do: they are not one walk from one Server.');
+    expect(r.walk.cursors).toBe('some');
   });
 });
 
 describe('a schema-chain walk whose pages state their cursor', () => {
   it('reads the pages linked as one walk, and a missing middle page as not one walk', () => {
-    expect(verifySchemaChainExport(schema(), pinned).walk).toMatchObject({ endsAtNullCursor: true, incomplete: [], notes: [] });
+    expect(verifySchemaChainExport(schema(), pinned).walk).toMatchObject({ endsAtNullCursor: true, incomplete: [], notes: [], cursors: 'all' });
     const pages = schema();
     const r = verifySchemaChainExport([pages[0]!, pages[2]!], pinned);
     expect(r.walk.endsAtNullCursor).toBe(false);

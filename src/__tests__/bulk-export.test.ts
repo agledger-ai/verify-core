@@ -35,7 +35,7 @@ describe('verifyBulkExport: a whole walk', () => {
     expect(r.verdict).toBe('trusted');
     expect(r.valid).toBe(true);
     expect(r.empty).toBe(false);
-    expect(r.walk).toEqual({ pages: 8, entries: 69, endsAtNullCursor: true, incomplete: [], notes: [NO_CURSOR], order: [0, 1, 2, 3, 4, 5, 6, 7] });
+    expect(r.walk).toEqual({ pages: 8, entries: 69, endsAtNullCursor: true, incomplete: [], notes: [NO_CURSOR], order: [0, 1, 2, 3, 4, 5, 6, 7], cursors: 'none' });
     expect(r.chainSet.state).toBe('pages_only');
     expect(r.capped).toEqual([]);
     expect(r.totalEntries).toBe(69);

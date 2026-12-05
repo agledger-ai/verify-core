@@ -33,6 +33,7 @@ import {
   capSlice,
   chainOptions,
   cursorLinkReasons,
+  cursorsStated,
   decodeCursor,
   entryOfRow,
   heldByPages,
@@ -312,6 +313,7 @@ export function verifySchemaChainExport(
   });
 
   incomplete.push(...cursorLinkReasons(read.map((r) => r.page as unknown as Record<string, unknown>), notes));
+  const cursors = cursorsStated(read.map((r) => r.page as unknown as Record<string, unknown>));
   const range = positionRange(rows);
   const start = range?.first ?? 1;
   // Any reason but a late start leaves the chain's tip unestablished.
@@ -455,7 +457,7 @@ export function verifySchemaChainExport(
     ...walkResult({
       chains,
       findings,
-      walk: { pages: read.length, entries: rows.length, endsAtNullCursor: complete, incomplete, notes, order: read.map((r) => r.given) },
+      walk: { pages: read.length, entries: rows.length, endsAtNullCursor: complete, incomplete, notes, order: read.map((r) => r.given), cursors },
       readTime: {
         exportDate,
         source: walkRead.source,
