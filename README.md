@@ -64,7 +64,8 @@ Read `verdict` rather than `valid`: a valid result with no `trustAnchors` is
   under an algorithm this build supports, and the result would be valid if
   the checks this host refused had verified. Under a pin this host can
   compute, a key is trusted only through signatures this host computed.
-  Nothing was verified (see "Verifying on a FIPS-locked host").
+  The signatures this host refused were not verified, so this is not a
+  verified result (see "Verifying on a FIPS-locked host").
 - `failed`: anything else that failed. A real failure anywhere (a hash
   mismatch, a signature that was checked and did not verify, a key-statement
   finding, a count that does not hold) is `failed`, whatever else is
@@ -304,7 +305,10 @@ the Server and take the export again.
 succession from a classical key to an ML-DSA key is signed by both; the walk
 takes the ML-DSA key's half, which leads back to the classical key, and gives
 the classical key's half no power to admit the ML-DSA key. Pin the ML-DSA key:
-from it the walk reaches every key before it.
+from it the walk reaches every key before it, except past a key retired with
+`force`, which voids every edge out of that key. Where the history holds a
+forced retirement, pin the key it retired as well, once you have confirmed
+it with the Server's operator.
 
 **A pin held since before the upgrade.** A walk pinned to a classical key
 stops at the handover: the ML-DSA key, what it signed and the retirement it
@@ -1034,7 +1038,8 @@ What that run assumes depends on the pin:
   an export and a forgery of it. `uncomputable.assumed` is
   `'data-and-key-statements'`, `uncomputable.anchorAlgorithms` names the
   algorithms of the pins given that name a key here, and the sentence says
-  only what is true: nothing was verified, and the two ways out are to pin
+  only what is true: no signature was verified under an established key,
+  and the two ways out are to pin
   the Server's current key of an algorithm this host computes (confirm it
   with the Server's operator) or to verify on a host that computes the
   algorithm. A pin that names no key in the input is such a case too: it
@@ -1112,10 +1117,10 @@ all it needs is a second host.
 ## Post-quantum signatures (ML-DSA)
 
 A vault key can be an ML-DSA key (NIST FIPS 204): ML-DSA-44, -65 or -87,
-published as SPKI, with COSE `alg` -48, -49 or -50. ML-DSA is a post-quantum
-signature algorithm, so a chain signed under it holds against a forger with a
-quantum computer, which Ed25519 and ES256 do not. Signatures are pure ML-DSA
-with an empty context over the same `Sig_structure`, and the unsigned sentinel
+published as SPKI, with COSE `alg` -48, -49 or -50. ML-DSA is designed to
+resist forgery by a quantum computer; Ed25519, ES256 and ES384 are not.
+Signatures are pure ML-DSA with an empty context over the same
+`Sig_structure`, and the unsigned sentinel
 is all zeros at the parameter set's signature length (2420, 3309 or 4627
 bytes). A chain can mix Ed25519, ES256 or ES384 history with ML-DSA history;
 each entry verifies under its own key.

@@ -1709,7 +1709,8 @@ export type KeyTrustStatus = 'walked' | 'no_anchor' | 'no_anchored_signature';
  * that nothing is signed by a key the pinned trustAnchors anchor (see
  * {@link verdictOf}). `unverifiable` when it is not valid and would be valid
  * if the signature checks this host refused, under algorithms this build
- * supports, had verified: nothing was found wrong and nothing was verified
+ * supports, had verified: nothing was found wrong, and the signatures this
+ * host refused were not verified
  * (see {@link isUnverifiable}). Read this rather than `valid`
  * alone: a valid result with no `trustAnchors` is `unanchored`.
  */

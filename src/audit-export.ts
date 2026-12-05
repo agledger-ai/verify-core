@@ -630,7 +630,8 @@ export interface VerifyExportResult {
    * no signature (`valid: false`; see `verdictOf`). A result that
    * would be valid had the signature checks this host refused, under
    * algorithms this build supports, verified is `unverifiable` (`valid: false`;
-   * see `isUnverifiable`): nothing was found wrong, and nothing was verified.
+   * see `isUnverifiable`): nothing was found wrong, and the signatures this
+   * host refused were not verified.
    * A check under an algorithm this build cannot compute stays a failure. On a
    * `failed` result, `brokenAt` is the first failure that is not a check this
    * host or build could not compute.

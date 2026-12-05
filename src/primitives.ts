@@ -840,7 +840,8 @@ export function uncomputableAlgorithms(publicKeys: Iterable<string>): Uncomputab
 /**
  * What to tell the holder of a result whose verdict is `unverifiable`: how
  * many signature checks could not be computed and under which algorithms,
- * that nothing was found wrong and nothing was verified, that it is neither
+ * that nothing was found wrong and the refused signatures were never
+ * checked, that it is neither
  * evidence of tampering nor a pass, and the remedy for each cause. Built from
  * the same claims as the `CHAIN_UNSUPPORTED_ALGORITHM` detail lines. Show it
  * only where the verdict is `unverifiable`: it says nothing was found wrong,
@@ -876,7 +877,7 @@ export function unverifiableDetail(
     if (consequences.length > 0) {
       parts.push(`The other findings listed (${listOf(consequences)}) rest on key statements this host could not check.`);
     }
-    parts.push('Nothing was verified: the record is neither verified nor refuted, and this is not a pass.');
+    parts.push('No signature here was verified under an established key: the record is neither verified nor refuted, and this is not a pass.');
     parts.push(
       `To verify it, pin the Server's current key of an algorithm this host computes (confirm it with the Server's operator), or re-run the verification on a host whose runtime computes ${refused}; the input is portable and the verification is offline.`,
     );
@@ -889,7 +890,7 @@ export function unverifiableDetail(
     );
   }
   const anchored = uncomputable.assumed === 'data' ? ' Every key a signature here was checked under was trusted through signatures this host computed; only signatures over data were left unchecked.' : '';
-  parts.push(`Nothing was found wrong and nothing was verified: those signatures were never checked, so the chain is neither verified nor refuted.${anchored} This is NOT tamper evidence, and it is not a pass.`);
+  parts.push(`Nothing was found wrong, and the signatures this host refused were never checked, so the chain is neither verified nor refuted.${anchored} This is NOT tamper evidence, and it is not a pass.`);
   if (host.length > 0) parts.push(`Re-run the verification on a host whose runtime computes ${refused}; the input is portable and the verification is offline.`);
   if (build.length > 0) parts.push('Upgrade the verifier to a build that computes it, and verify again.');
   if (algorithms.length === 0) parts.push('Re-run the verification on a host whose runtime computes the algorithm, or upgrade the verifier or Node.js.');

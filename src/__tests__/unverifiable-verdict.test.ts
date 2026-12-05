@@ -149,7 +149,7 @@ describe('verifyAuditExport on a host whose runtime refuses Ed25519', () => {
         expect(detail).toMatch(/The trust anchor given is an Ed25519 key, which this host cannot use/);
         expect(detail).toMatch(/The other findings listed \(.*KEY_CLOSURE_INVALID.*\) rest on key statements this host could not check\./);
         expect(detail).toMatch(/pin the Server's current key of an algorithm this host computes \(confirm it with the Server's operator\), or re-run the verification on a host whose runtime computes Ed25519/);
-        expect(detail).toMatch(/Nothing was verified: the record is neither verified nor refuted, and this is not a pass\./);
+        expect(detail).toMatch(/No signature here was verified under an established key: the record is neither verified nor refuted, and this is not a pass\./);
         expect(detail).not.toMatch(/Nothing was found wrong|with them verified, nothing fails|not evidence of tampering|NOT tamper evidence/);
       });
 
@@ -304,7 +304,7 @@ describe('unverifiableDetail', () => {
     const detail = unverifiableDetail({ count: 495, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }] });
     expect(detail).toMatch(/^495 signature checks under Ed25519 could not be computed on this host\./);
     expect(detail).toMatch(/HOST RUNTIME refused to compute it because the OpenSSL FIPS provider is active/);
-    expect(detail).toMatch(/Nothing was found wrong and nothing was verified/);
+    expect(detail).toMatch(/Nothing was found wrong, and the signatures this host refused were never checked, so the chain is neither verified nor refuted\./);
     expect(detail).toMatch(/NOT tamper evidence, and it is not a pass/);
     expect(detail).toMatch(/Re-run the verification on a host whose runtime computes Ed25519/);
     expect(detail).not.toMatch(/Upgrade the verifier/);
