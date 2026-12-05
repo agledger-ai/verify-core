@@ -4,6 +4,8 @@ import { schemaCheckpointKey, verifySchemaChainExport } from '../schema-chain-ex
 import { verifyBulkExport } from '../bulk-export.js';
 import { livePages, livePin } from './bulk-fixtures.js';
 
+const NO_CURSOR = 'No page states the cursor it was requested with (exportMetadata.cursor, from Server 4.0.0), so a page missing between two given pages is seen only where a chain shows it.';
+
 const pin = livePin();
 const pinned = { trustAnchors: [pin] };
 const walk = (): SchemaChainExportPage[] => livePages('schema-json');
@@ -33,7 +35,7 @@ describe('verifySchemaChainExport: a whole walk', () => {
     expect(r.kind).toBe('schema-chain');
     expect(r.verdict).toBe('trusted');
     expect(r.valid).toBe(true);
-    expect(r.walk).toEqual({ pages: 3, entries: 8, endsAtNullCursor: true, incomplete: [], notes: [], order: [0, 1, 2] });
+    expect(r.walk).toEqual({ pages: 3, entries: 8, endsAtNullCursor: true, incomplete: [], notes: [NO_CURSOR], order: [0, 1, 2] });
     expect(r).toMatchObject({ orgId: ORG, orgIdSource: 'signed', checkpointKey: KEY, totalEntries: 8, verifiedEntries: 8 });
     expect(r.chains).toHaveLength(1);
     const chain = r.chains[0]!;
@@ -83,7 +85,7 @@ describe('verifySchemaChainExport: a walk that does not hold the whole chain', (
     const r = verifySchemaChainExport(walk().slice(1), { ...pinned, expectedEntryCount: 8 });
     expect(r.walk.endsAtNullCursor).toBe(false);
     expect(r.walk.incomplete).toEqual(['The walk starts at position 4, not at the chain\'s first entry: the pages before it are not here.']);
-    expect(r.walk.notes).toEqual(['expectedEntryCount was not applied: the walk holds a slice of the chain, not the whole chain.']);
+    expect(r.walk.notes).toEqual([NO_CURSOR, 'expectedEntryCount was not applied: the walk holds a slice of the chain, not the whole chain.']);
     expect(r.chains[0]).toMatchObject({ extent: 'slice', firstPosition: 4, lastPosition: 8, sliceReason: 'The walk holds positions 4 to 8; positions 1 to 3 are not in it.' });
     expect(r.chains[0]!.result.checkpointEvidence).toMatchObject({ position: 6, state: 'verified' });
     expect(r.verdict).toBe('unanchored');
@@ -93,7 +95,7 @@ describe('verifySchemaChainExport: a walk that does not hold the whole chain', (
   it('reads a walk that stops on a page with a nextCursor as a slice', () => {
     const r = verifySchemaChainExport(walk().slice(0, 2), pinned);
     expect(r.walk.incomplete).toEqual(['The last page has a nextCursor: more entries follow it. Request the pages that follow and verify the whole walk.']);
-    expect(r.walk.notes).toEqual(['chainMetadata.checkpointEvidence was not applied: the walk holds a slice of the chain that does not reach both the checkpoint\'s position and the tip the block was read at.']);
+    expect(r.walk.notes).toEqual([NO_CURSOR, 'chainMetadata.checkpointEvidence was not applied: the walk holds a slice of the chain that does not reach both the checkpoint\'s position and the tip the block was read at.']);
     expect(r.chains[0]!.extent).toBe('slice');
     expect(r.chains[0]!.result.checkpointEvidence.state).toBe('absent');
     expect(r.verdict).toBe('unanchored');

@@ -13,6 +13,7 @@
  * The two readers (`bulk-export.ts`, `schema-chain-export.ts`) hold the walk
  * to its own rules and judge the chains.
  */
+import type { AcknowledgedRewindInput } from './anchors.js';
 import type { AuditExportEntryInput, RecordAuditExportInput, SigningKeyWindow, VerdictCap, VerifyExportOptions, VerifyExportResult } from './audit-export.js';
 import { auditVaultExportKind, capVerdict } from './audit-export.js';
 import { BATCH_PENDING_GRACE_SECONDS } from './batch.js';
@@ -79,6 +80,19 @@ export interface ExportPageMetadata {
   batchHeads?: Array<{ id: string; signingKeyId: string; coseSign1: string; createdAt: string }>;
   /** On a schema-chain page: every history seal, each with this chain's proof. */
   historySeals?: RecordAuditExportInput['exportMetadata']['historySeals'];
+  /**
+   * The `cursor` the request for this page sent, verbatim: null on the first
+   * page of a walk, and page N+1's equals page N's `nextCursor`. Unsigned.
+   * Pages from a Server before 4.0.0 carry none.
+   */
+  cursor?: string | null;
+  /**
+   * On a bulk page: the acknowledgements of lost history naming a chain the
+   * page holds an entry of, as a record export's
+   * `checkpointEvidence.acknowledgedRewinds` lists them. Each is verified
+   * from its own envelope.
+   */
+  acknowledgedRewinds?: AcknowledgedRewindInput[];
 }
 
 /** One page of `GET /v1/audit-vault/export`, as JSON. An NDJSON page is read into this shape; its metadata line carries `hasMore` on a 4.0.0 Server. */
@@ -148,11 +162,13 @@ export interface ExportWalkFinding {
 }
 
 /**
- * What the pages establish about the walk. A page states the cursor it ends
- * at and nothing about where it began, so a page missing before or between
- * the pages given is not seen from the pages alone, unless a chain shows it
- * (a chain whose first entry held is above position 1 on a walk with no
- * `from` bound). The chains a bulk walk holds are the ones these pages hold;
+ * What the pages establish about the walk. A page from Server 4.0.0 states
+ * the cursor it was requested with (`exportMetadata.cursor`) and the one it
+ * ends at, so a page missing before or between the pages given shows as a
+ * break in that link. The cursors are unsigned: they catch a lost or
+ * misordered page, not a rewritten one. Pages that state no cursor (a Server
+ * before 4.0.0) show a missing page only where a chain does (a chain whose
+ * first entry held is above position 1 on a walk with no `from` bound). The chains a bulk walk holds are the ones these pages hold;
  * `VerifyBulkExportResult.chainSet` says whether that set was held to
  * anything signed.
  */
@@ -162,7 +178,9 @@ export interface ExportWalkReport {
   entries: number;
   /**
    * The last page carries a null nextCursor (and is not held back), and
-   * nothing in the pages shows they are not one walk up to it: no page
+   * nothing in the pages shows they are not one walk up to it: the first
+   * page was requested with no cursor and each later one with the
+   * nextCursor of the page before it (where the pages state it), no page
    * overlaps another, each page's nextCursor resumes after its own last
    * entry, and no chain starts above position 1 on a walk with no `from`
    * bound. A walk for which this is false reads at best `unanchored`.
@@ -172,8 +190,10 @@ export interface ExportWalkReport {
   incomplete: string[];
   /**
    * For each page in walk order, its index among the pages as given (0-based,
-   * counting each page a string or array holds). The pages are put in walk
-   * order by what they hold: a bulk page by its first entry's id, a
+   * counting each page a string or array holds). Pages that all state their
+   * `cursor` are put in walk order by it: the one requested with none first,
+   * then each requested with the nextCursor of the one before. Otherwise they
+   * are put in walk order by what they hold: a bulk page by its first entry's id, a
    * schema-chain page by its first entry's position; a page with no entry
    * right after the page whose nextCursor it carries (a held-back page hands
    * back the cursor it was sent), and one with a null nextCursor last.
@@ -442,6 +462,8 @@ export function readPages<P>(input: unknown, kind: 'bulk' | 'schema-chain', fn: 
  * never decoded.
  */
 export function walkOrder(pages: ReadonlyArray<Record<string, unknown>>, kind: 'bulk' | 'schema-chain'): number[] {
+  const byCursor = cursorOrder(pages);
+  if (byCursor !== null) return byCursor;
   const firstOf = (page: Record<string, unknown>): string | number | null => {
     const data = page['data'];
     const row: unknown = Array.isArray(data) ? data[0] : undefined;
@@ -470,6 +492,72 @@ export function walkOrder(pages: ReadonlyArray<Record<string, unknown>>, kind: '
     else out.splice(after + 1, 0, i);
   }
   return [...out, ...trailing];
+}
+
+/** The cursor a page states it was requested with: a string, null, or undefined when it states none. */
+export function requestCursor(page: Record<string, unknown>): string | null | undefined {
+  const meta = page['exportMetadata'];
+  if (meta === null || typeof meta !== 'object' || Array.isArray(meta) || !('cursor' in meta)) return undefined;
+  const cursor = (meta as Record<string, unknown>)['cursor'];
+  return typeof cursor === 'string' && cursor !== '' ? cursor : cursor === null ? null : undefined;
+}
+
+/**
+ * The walk order the pages' cursors give, when every page states the cursor
+ * it was requested with and they link from the one requested with none,
+ * each page's nextCursor naming the next page's cursor, through every page.
+ * Null when they do not, so the order falls back to what the pages hold and
+ * the break is reported by {@link cursorLinkReasons}.
+ */
+function cursorOrder(pages: ReadonlyArray<Record<string, unknown>>): number[] | null {
+  const cursors = pages.map(requestCursor);
+  if (pages.length === 0 || cursors.some((c) => c === undefined)) return null;
+  const start = cursors.findIndex((c) => c === null);
+  if (start === -1 || cursors.lastIndexOf(null) !== start) return null;
+  const out = [start];
+  const used = new Set(out);
+  while (out.length < pages.length) {
+    const next = pages[out[out.length - 1] as number]?.['nextCursor'];
+    if (typeof next !== 'string') return null;
+    // A held-back page hands back the cursor it was sent, so the next page
+    // may carry the same cursor as the one before: take the first unused.
+    const j = cursors.findIndex((c, k) => c === next && !used.has(k));
+    if (j === -1) return null;
+    out.push(j);
+    used.add(j);
+  }
+  return out;
+}
+
+/**
+ * Each reason the pages, in walk order, do not link by their cursors: the
+ * first page requested with a cursor (a page before it is missing), or a page
+ * requested with a cursor other than the nextCursor of the page before it.
+ * Empty when they link, and when no page states its cursor (one note says so);
+ * a walk where only some pages state it gets a reason for each that does not.
+ */
+export function cursorLinkReasons(pages: ReadonlyArray<Record<string, unknown>>, notes: string[]): string[] {
+  const cursors = pages.map(requestCursor);
+  if (cursors.every((c) => c === undefined)) {
+    if (pages.length > 0) notes.push('No page states the cursor it was requested with (exportMetadata.cursor, from Server 4.0.0), so a page missing between two given pages is seen only where a chain shows it.');
+    return [];
+  }
+  const reasons: string[] = [];
+  cursors.forEach((cursor, i) => {
+    const n = i + 1;
+    if (cursor === undefined) {
+      reasons.push(`Page ${n} states no cursor it was requested with, and other pages do: they are not one walk from one Server.`);
+      return;
+    }
+    if (i === 0) {
+      if (cursor !== null) reasons.push('The first page was requested with a cursor (exportMetadata.cursor), so the page or pages before it are missing. Add them, starting from the page requested with none.');
+      return;
+    }
+    const before = pages[i - 1]?.['nextCursor'];
+    if (cursor === null) reasons.push(`Page ${n} was requested with no cursor, so it starts another walk: the pages are not one walk.`);
+    else if (cursor !== before) reasons.push(`Page ${n} was requested with a cursor other than page ${i}'s nextCursor: a page between them is missing, or the pages are not one walk.`);
+  });
+  return reasons;
 }
 
 /** Throw `TypeError` on an `exportDate` that is not a strict RFC 3339 instant. */

@@ -8,6 +8,7 @@ import { makeKey } from './key-statements-helpers.js';
 const pin = livePin();
 const walk = (): BulkExportPage[] => livePages('bulk-json');
 const pinned = { trustAnchors: [pin] };
+const NO_CURSOR = 'No page states the cursor it was requested with (exportMetadata.cursor, from Server 4.0.0), so a page missing between two given pages is seen only where a chain shows it.';
 
 /** The chain a test edits: the first record, seven unbatched entries on page 1. */
 const FIRST = '01a23f96-8044-7374-9ac5-7fa03a4ba4f1';
@@ -34,7 +35,7 @@ describe('verifyBulkExport: a whole walk', () => {
     expect(r.verdict).toBe('trusted');
     expect(r.valid).toBe(true);
     expect(r.empty).toBe(false);
-    expect(r.walk).toEqual({ pages: 8, entries: 69, endsAtNullCursor: true, incomplete: [], notes: [], order: [0, 1, 2, 3, 4, 5, 6, 7] });
+    expect(r.walk).toEqual({ pages: 8, entries: 69, endsAtNullCursor: true, incomplete: [], notes: [NO_CURSOR], order: [0, 1, 2, 3, 4, 5, 6, 7] });
     expect(r.chainSet.state).toBe('pages_only');
     expect(r.capped).toEqual([]);
     expect(r.totalEntries).toBe(69);

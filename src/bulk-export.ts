@@ -59,7 +59,7 @@ import {
   assertExportDate,
   capSlice,
   chainOptions,
-  decodeCursor,
+  cursorLinkReasons, decodeCursor,
   entryOfRow,
   heldByPages,
   isRecord,
@@ -241,8 +241,15 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
   assertExportDate('verifyBulkExport', options.exportDate);
   assertWalkAnchorDocuments('verifyBulkExport', options.anchorDocuments);
   const listed = readCheckpointPages('verifyBulkExport', options.checkpoints);
-  const suppliedSources = readAcknowledgementSources('verifyBulkExport', options.acknowledgements);
+  const givenSources = readAcknowledgementSources('verifyBulkExport', options.acknowledgements);
   const read = readPages<BulkExportPage>(pages, 'bulk', 'verifyBulkExport');
+  // The acknowledgements the pages carry (Server 4.0.0, to every caller),
+  // then those the caller gave, each once by entryId.
+  const pageSources = readAcknowledgementSources('verifyBulkExport', read.flatMap(({ page }) =>
+    Array.isArray(page.exportMetadata.acknowledgedRewinds) ? [page.exportMetadata.acknowledgedRewinds] : []));
+  const pageAckIds = new Set(pageSources.map((x) => String(x.item.entryId).toLowerCase()));
+  const suppliedSources = [...pageSources, ...givenSources.filter((x) => !pageAckIds.has(String(x.item.entryId).toLowerCase()))];
+  const givenCount = suppliedSources.length - pageSources.length;
   if (read.length === 0) throw new TypeError('verifyBulkExport: the input holds no page.');
   assertWalkReadAfterSigned('verifyBulkExport', options.exportDate, read.map((r) => r.page));
   const merged = mergePageMetadata(read.map((r) => r.page));
@@ -326,6 +333,7 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       }
     }
   });
+  incomplete.push(...cursorLinkReasons(read.map((r) => r.page as unknown as Record<string, unknown>), notes));
   const query = walkQuery(read.map((r) => r.page), groups);
   // Whether the walk reaches its end as one walk: what establishes each
   // chain's tip.
@@ -452,12 +460,18 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
       results.set(ops.chainKey, documents.byChain.has(ops.chainKey) && acknowledgements.length > 0 ? verifyPlan(ops, acknowledgements) : firstRun);
     }
   }
-  if (supplied.acknowledgements.length > 0) {
-    acknowledgements = [...acknowledgements, ...supplied.acknowledgements];
-    const given = `${supplied.acknowledgements.length} acknowledgement${supplied.acknowledgements.length === 1 ? '' : 's'} given (acknowledgements), each verified from its own envelope; ${supplied.acknowledgements.length === 1 ? 'its' : 'their'} link in the platform-ops chain is established only by a dump of that chain.`;
+  const held = new Set(acknowledgements.map((a) => String(a.entryId).toLowerCase()));
+  const extra = supplied.acknowledgements.filter((a) => !held.has(String(a.entryId).toLowerCase()));
+  if (extra.length > 0) {
+    acknowledgements = [...acknowledgements, ...extra];
+    const fromPages = pageSources.length > 0;
+    const what = fromPages && givenCount > 0
+      ? 'carried on the pages (exportMetadata.acknowledgedRewinds) or given (acknowledgements)'
+      : fromPages ? 'carried on the pages (exportMetadata.acknowledgedRewinds)' : 'given (acknowledgements)';
+    const given = `${extra.length} acknowledgement${extra.length === 1 ? '' : 's'} ${what}, each verified from its own envelope; ${extra.length === 1 ? 'its' : 'their'} link in the platform-ops chain is established only by a dump of that chain.`;
     ackSource = {
-      source: ackSource.source === 'none' ? 'given' : ackSource.source,
-      items: [...ackSource.items, ...supplied.acknowledgements.map((a) => ({ entryId: a.entryId, chainPosition: a.chainPosition, state: a.state, iat: a.iat }))],
+      source: ackSource.source === 'none' ? (fromPages ? 'pages' : 'given') : ackSource.source,
+      items: [...ackSource.items, ...extra.map((a) => ({ entryId: a.entryId, chainPosition: a.chainPosition, state: a.state, iat: a.iat }))],
       detail: ackSource.source === 'none' ? given : `${ackSource.detail} ${given}`,
     };
   }

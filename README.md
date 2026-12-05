@@ -809,21 +809,28 @@ read by their own functions, and handing a page of either to
 Both are paged, and the unit they verify is the walk: the pages of one
 query, the last with a null `nextCursor`. Give the pages as parsed JSON, as
 the text of each page (JSON, or NDJSON with `?format=ndjson`), or as one
-NDJSON text holding them all, in any order: each function puts them in walk
-order by what they hold (a bulk page by its first entry's id, a schema-chain
-page by its first entry's position; a page with no entry after the page whose
-`nextCursor` it carries), and `walk.order` gives the index of each page as
-given. The Server ends a page's last line with no newline, so join page texts
-with one.
+NDJSON text holding them all, in any order. Each page from Server 4.0.0
+states the cursor it was requested with (`exportMetadata.cursor`: null on the
+first page, and page N's `nextCursor` on page N+1), and the functions put
+pages that all state it in walk order by it. Pages that state none (a Server
+before 4.0.0) are put in walk order by what they hold (a bulk page by its
+first entry's id, a schema-chain page by its first entry's position; a page
+with no entry after the page whose `nextCursor` it carries). `walk.order`
+gives the index of each page as given. The Server ends a page's last line
+with no newline, so join page texts with one.
 
-A page states the cursor it ends at and nothing about where it began, so
-what the pages establish is that they end at a null `nextCursor` and hold
-together up to it (`walk.endsAtNullCursor`). A page missing before or between
-the pages given shows only when a chain shows it: a chain that starts above
-position 1 on a walk with no `from` bound, or a gap inside a chain. The
-chains of a bulk walk are the ones these pages hold, unless a checkpoints
-listing or an anchor document of another chain shows one missing
-(`chainSet`, below).
+`walk.endsAtNullCursor` is true when the pages end at a null `nextCursor` and
+hold together up to it: the first page was requested with no cursor, each
+later page with the `nextCursor` of the page before it, no page overlaps
+another, and no chain starts above position 1 on a walk with no `from` bound.
+`walk.incomplete` names each reason it is false, and such a walk reads at
+best `unanchored`. The cursors are unsigned, so they catch a lost or
+misordered page file; a page removed with every cursor rewritten to hide it
+is caught where something signed names what it held: a chain that starts
+above position 1, a gap inside a chain, or a checkpoints listing or anchor
+document of a chain the walk holds no entry of (`chainSet`, below). On pages
+that state no cursor, only those show a missing page, and `walk.notes`
+says so.
 
 ```ts
 import { readdirSync, readFileSync } from 'node:fs';
@@ -921,8 +928,11 @@ an anchor of a position outside the run the walk holds reads
 `chain_held_in_part`; two anchors of one position over different tips fail
 `ANCHOR_FORK` wherever they sit. The acknowledgements of lost history are
 the RESTORE_EPOCH entries of the platform-ops chain, when the walk holds it
-whole (a walk under a platform key), and those you give as `acknowledgements`
-(as on a record export; an org admin's walk holds no platform-ops chain).
+whole (a walk under a platform key), those a bulk page carries
+(`exportMetadata.acknowledgedRewinds`, Server 4.0.0, served to every caller
+for the chains on that page, so an org admin's walk carries its own), and
+those you give as `acknowledgements` (as on a record export). Each is
+counted once.
 `anchors` reports every document's verdict and where the acknowledgements
 came from.
 

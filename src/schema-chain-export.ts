@@ -32,6 +32,7 @@ import {
   assertExportDate,
   capSlice,
   chainOptions,
+  cursorLinkReasons,
   decodeCursor,
   entryOfRow,
   heldByPages,
@@ -310,6 +311,7 @@ export function verifySchemaChainExport(
     }
   });
 
+  incomplete.push(...cursorLinkReasons(read.map((r) => r.page as unknown as Record<string, unknown>), notes));
   const range = positionRange(rows);
   const start = range?.first ?? 1;
   // Any reason but a late start leaves the chain's tip unestablished.

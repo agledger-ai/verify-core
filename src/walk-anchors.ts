@@ -36,10 +36,12 @@ export interface WalkAcknowledgements {
    * with its link. `checkpoint-evidence`: the schema chain's
    * `checkpointEvidence.acknowledgedRewinds`. `given`: only those the
    * caller gave (`acknowledgements`), each verified from its own envelope.
-   * The first two add those given to their own. `none`: no acknowledgement is
+   * `pages`: those a bulk walk's pages carry (`exportMetadata.acknowledgedRewinds`,
+   * Server 4.0.0), with any given, each verified from its own envelope.
+   * The first two add those carried or given to their own. `none`: no acknowledgement is
    * in reach, so none accounts for a disagreement.
    */
-  source: 'platform-ops-chain' | 'checkpoint-evidence' | 'given' | 'none';
+  source: 'platform-ops-chain' | 'checkpoint-evidence' | 'pages' | 'given' | 'none';
   detail: string;
   items: Array<{ entryId: string | null; chainPosition: number; state: RewindAcknowledgement['state']; iat: number }>;
 }

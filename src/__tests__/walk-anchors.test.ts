@@ -116,6 +116,30 @@ describe('verifyBulkExport: anchor documents', () => {
     expect(r.anchors.verdicts[0]).toMatchObject({ kind: 'accounted', code: 'ANCHOR_CHAIN_CUT', acknowledgement: { chainPosition: 1, linkChecked: true } });
   });
 
+  it('accounts for the cut on an org admin\'s walk from the acknowledgements its own pages carry, each once', () => {
+    const cut = doc(spec({ position: 5, tip: 'ab'.repeat(32) }));
+    const covered = [{ recordId: RECORD, lo: 3, hi: 5, finding: 'rewound' }];
+    const item = acknowledgedRewind(key, { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, RECORD);
+    const carrying = page(recordRows());
+    carrying.exportMetadata.acknowledgedRewinds = [item];
+    const r = verifyBulkExport([carrying], { ...pin, anchorDocuments: [cut], exportDate: READ_AT });
+    expect(r.verdict).toBe('trusted');
+    expect(r.anchors.acknowledgements).toMatchObject({ source: 'pages', items: [{ chainPosition: 1, state: 'verified' }] });
+    expect(r.anchors.acknowledgements.detail).toMatch(/carried on the pages \(exportMetadata\.acknowledgedRewinds\)/);
+    expect(r.anchors.verdicts[0]).toMatchObject({ kind: 'accounted', code: 'ANCHOR_CHAIN_CUT' });
+    // The same acknowledgement given as well is counted once.
+    const twice = verifyBulkExport([carrying], { ...pin, anchorDocuments: [cut], exportDate: READ_AT, acknowledgements: [[item]] });
+    expect(twice.anchors.acknowledgements.items).toHaveLength(1);
+    expect(twice.verdict).toBe('trusted');
+    // One signed by a key the walk does not publish covers nothing.
+    const forged = page(recordRows());
+    forged.exportMetadata.acknowledgedRewinds = [acknowledgedRewind(makeKey(), { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, RECORD)];
+    const f = verifyBulkExport([forged], { ...pin, anchorDocuments: [cut], exportDate: READ_AT });
+    expect(f.verdict).toBe('failed');
+    expect(f.findings.map((x) => x.code)).toContain('CHAIN_SIGNATURE_MISSING_KEY');
+    expect(f.anchors.verdicts[0]).toMatchObject({ kind: 'disagree', code: 'ANCHOR_CHAIN_CUT' });
+  });
+
   it('accounts for the cut on an org admin\'s walk with acknowledgements given from a platform walk\'s pages or as items', () => {
     const cut = doc(spec({ position: 5, tip: 'ab'.repeat(32) }));
     const covered = [{ recordId: RECORD, lo: 3, hi: 5, finding: 'rewound' }];
