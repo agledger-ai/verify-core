@@ -16,7 +16,7 @@ import type { KeyRegistry } from './chain.js';
 import { decodeSignedClaim } from './claim.js';
 import { verifyExportCheckpoint, type ExportCheckpointInput } from './export-evidence.js';
 import type { FailureCode } from './failures.js';
-import { sha256Hex } from './primitives.js';
+import { entryRun, sha256Hex } from './primitives.js';
 
 /** One row of `GET /v1/audit-vault/checkpoints` (`data[]`). */
 export interface VaultCheckpointRow {
@@ -192,7 +192,7 @@ export function judgeListedCheckpoints(
         capped.push(`Listed checkpoint ${source} signs position ${P}, above position ${view.lastHeld}, the last the walk holds of chain ${chainKey}, after the read time the pages state, which is unsigned. Give the time the last page was read as exportDate to judge it.`);
       }
     } else {
-      const detail = `the checkpoint signs position ${P} at iat ${iat}, before the walk was read, and the last entry the walk holds is at ${view.lastHeld}: entries ${view.lastHeld + 1} through ${P} were cut.`;
+      const detail = `the checkpoint signs position ${P} at iat ${iat}, before the walk was read, and the last entry the walk holds is at ${view.lastHeld}: ${entryRun(view.lastHeld + 1, P, 'were')} cut.`;
       findings.push({ position: view.lastHeld + 1, code: 'CHECKPOINT_ROW_MISSING', detail: `Listed checkpoint ${source}: ${detail}` });
       out('disagrees', detail);
     }

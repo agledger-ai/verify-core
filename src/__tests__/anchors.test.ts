@@ -341,6 +341,11 @@ describe('the coverage checkpointEvidence states', () => {
     exp.exportMetadata.totalEntries = 2;
     const r = verifyAuditExport(exp);
     expect(r.brokenAt).toMatchObject({ code: 'CHAIN_POSITION_GAP', position: 3 });
+    expect(r.brokenAt?.detail).toMatch(/: entry 3 was cut from the export\.$/);
+    const two = load('valid.json');
+    two.entries.splice(1);
+    two.exportMetadata.totalEntries = 1;
+    expect(verifyAuditExport(two).brokenAt?.detail).toMatch(/: entries 2 through 3 were cut from the export\.$/);
   });
 
   it('is skipped on a block that states none of them', () => {

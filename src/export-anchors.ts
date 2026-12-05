@@ -16,7 +16,7 @@ import {
   type RewindAcknowledgement,
 } from './anchors.js';
 import type { FailureCode } from './failures.js';
-import { sha256Hex } from './primitives.js';
+import { entryRun, sha256Hex } from './primitives.js';
 
 export interface ExportEvidenceFinding {
   position: number;
@@ -97,7 +97,7 @@ export function verifyCheckpointCoverage(
       finding: {
         position: (held ?? 0) + 1,
         code: 'CHAIN_POSITION_GAP',
-        detail: `checkpointEvidence.lastEntryPosition is ${stated} and the last entry the export carries is at ${held ?? 'no position'}: entries ${(held ?? 0) + 1} through ${stated} were cut from the export.`,
+        detail: `checkpointEvidence.lastEntryPosition is ${stated} and the last entry the export carries is at ${held ?? 'no position'}: ${entryRun((held ?? 0) + 1, stated, 'were')} cut from the export.`,
       },
     };
   }

@@ -2003,3 +2003,12 @@ export function verifyOrgReadInclusion(
   }
   return verifyRfc9162Inclusion(leaf, leafIndex, treeSize, path, root);
 }
+
+/**
+ * A run of chain positions in prose: `entry 4 was` for one position, `entries
+ * 4 through 9 were` for more. `verb` is the plural form (`were`, `are`).
+ */
+export function entryRun(from: number, through: number, verb: 'were' | 'are'): string {
+  if (from === through) return `entry ${from} ${verb === 'were' ? 'was' : 'is'}`;
+  return `entries ${from} through ${through} ${verb}`;
+}

@@ -21,7 +21,7 @@ import { distrustAccounts, placeInKeyWindow, writtenWhileSigning, type CheckAppl
 import { decodeSignedClaim, UNSIGNED_KID, uuidSubjectDigest, type SignedClaim } from './claim.js';
 import type { FailureCode } from './failures.js';
 import { PLATFORM_OPS_CHAIN_KEY } from './history-seal.js';
-import { isVerifyingAsIfHostComputed, sha256Hex, sha256HexString, uncomputableAlgorithm, verifyCoseSign1 } from './primitives.js';
+import { entryRun, isVerifyingAsIfHostComputed, sha256Hex, sha256HexString, uncomputableAlgorithm, verifyCoseSign1 } from './primitives.js';
 
 /** The `version` of the anchor documents a Server writes. Version 1 carried a raw signature and no COSE envelope, and no Server reads it. */
 export const ANCHOR_DOCUMENT_VERSION = 2;
@@ -424,8 +424,8 @@ function compareOne(doc: ReadDocument, chain: AnchorChainView, byPosition: Reado
       kind: 'disagree',
       code: 'ANCHOR_CHAIN_CUT',
       detail: last === null
-        ? `the anchor signs position ${P} of a chain of which nothing is held: entries 1 through ${P} are missing`
-        : `the anchor signs position ${P} and the last entry held is ${last}: entries ${last + 1} through ${P} are missing`,
+        ? `the anchor signs position ${P} of a chain of which nothing is held: ${entryRun(1, P, 'are')} missing`
+        : `the anchor signs position ${P} and the last entry held is ${last}: ${entryRun(last + 1, P, 'are')} missing`,
     };
   }
   const held = byPosition.get(P);
