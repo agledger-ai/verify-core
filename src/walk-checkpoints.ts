@@ -54,11 +54,14 @@ export interface ListedCheckpointOutcome {
    * `agrees`: its envelope verifies and the entry the walk holds at its
    * position has the payloadHash it signs. `disagrees`: a failure on the
    * chain (its envelope fails, or the walk's entries disagree with it).
-   * `not_comparable`: it verifies and signs a position outside what the walk
-   * holds or can judge. `not_evidence`: unsigned, signed by a key a
-   * distrusted-key entry sets aside, or not a checkpoint row.
+   * `unchecked`: its signature is under an algorithm this host cannot
+   * compute, so it neither agrees nor disagrees (the chain reads
+   * `unverifiable`). `not_comparable`: it verifies and signs a position
+   * outside what the walk holds or can judge. `not_evidence`: unsigned,
+   * signed by a key a distrusted-key entry sets aside, or not a checkpoint
+   * row.
    */
-  outcome: 'agrees' | 'disagrees' | 'not_comparable' | 'not_evidence';
+  outcome: 'agrees' | 'disagrees' | 'unchecked' | 'not_comparable' | 'not_evidence';
   detail: string;
 }
 
@@ -146,7 +149,7 @@ export function judgeListedCheckpoints(
     const envelope = verifyExportCheckpoint(chainKey, { checkpoint: cp }, [{ chainPosition: P, payloadHash: tip }], keys, signingSince);
     if (envelope.finding !== undefined) {
       findings.push({ position: P, code: envelope.finding.code, detail: `Listed checkpoint ${source}: ${envelope.finding.detail}` });
-      out('disagrees', envelope.finding.detail);
+      out(envelope.finding.code === 'CHAIN_UNSUPPORTED_ALGORITHM' ? 'unchecked' : 'disagrees', envelope.finding.detail);
       continue;
     }
     if (envelope.report.state === 'unsigned') {

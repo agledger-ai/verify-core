@@ -34,7 +34,7 @@
  * anchors are judged through the latest page's.
  */
 import { createHash } from 'node:crypto';
-import { anchorDocumentIat, compareCheckpointAnchors, verifyRewindAcknowledgements, type AnchorDocumentInput, type AnchorVerdict, type RewindAcknowledgement } from './anchors.js';
+import { anchorDocumentIat, compareCheckpointAnchors, pageAcknowledgementCopyDisagreement, verifyRewindAcknowledgements, type AnchorDocumentInput, type AnchorVerdict, type RewindAcknowledgement } from './anchors.js';
 import { readAcknowledgementSources, type AcknowledgementSource } from './acknowledgements.js';
 import { signedRecordId, verifyExportChain, type ChainReading, type RecordAuditExportInput, type VerdictCap, type VerifyExportOptions, type VerifyExportResult } from './audit-export.js';
 import type { KeyRegistry } from './chain.js';
@@ -243,16 +243,33 @@ export function verifyBulkExport(pages: ExportWalkInput<BulkExportPage>, options
   const givenSources = readAcknowledgementSources('verifyBulkExport', options.acknowledgements);
   const read = readPages<BulkExportPage>(pages, 'bulk', 'verifyBulkExport');
   // The acknowledgements the pages carry (Server 4.0.0, to every caller),
-  // then those the caller gave, each once by entryId.
+  // then those the caller gave, each once by entryId. A page's item whose
+  // unsigned coveredRanges are not its signed coveredFindings for the chains
+  // that page holds fails, as on a record export, and covers nothing.
+  const copyFindings: ExportWalkFinding[] = [];
+  const badCopies = new Set<string>();
+  read.forEach(({ page }, i) => {
+    const items = page.exportMetadata.acknowledgedRewinds;
+    if (!Array.isArray(items)) return;
+    const onPage = new Set(page.data.map((r) => (typeof r.recordId === 'string' ? r.recordId.toLowerCase() : '')).filter((k) => k !== ''));
+    items.forEach((item: unknown, j) => {
+      const why = pageAcknowledgementCopyDisagreement(item, onPage);
+      if (why === null) return;
+      const entryId = isRecord(item) && typeof item['entryId'] === 'string' ? item['entryId'] : null;
+      if (entryId !== null) badCopies.add(entryId.toLowerCase());
+      copyFindings.push({ code: 'REWIND_ACKNOWLEDGEMENT_INVALID', page: i + 1, detail: `Page ${i + 1} exportMetadata.acknowledgedRewinds[${j}] (RESTORE_EPOCH ${entryId ?? 'with no entryId'}): ${why}. It covers nothing.` });
+    });
+  });
   const pageSources = readAcknowledgementSources('verifyBulkExport', read.flatMap(({ page }) =>
-    Array.isArray(page.exportMetadata.acknowledgedRewinds) ? [page.exportMetadata.acknowledgedRewinds] : []));
+    Array.isArray(page.exportMetadata.acknowledgedRewinds) ? [page.exportMetadata.acknowledgedRewinds] : []))
+    .filter((x) => !badCopies.has(String(x.item.entryId).toLowerCase()));
   const pageAckIds = new Set(pageSources.map((x) => String(x.item.entryId).toLowerCase()));
   const suppliedSources = [...pageSources, ...givenSources.filter((x) => !pageAckIds.has(String(x.item.entryId).toLowerCase()))];
   const givenCount = suppliedSources.length - pageSources.length;
   if (read.length === 0) throw new TypeError('verifyBulkExport: the input holds no page.');
   assertWalkReadAfterSigned('verifyBulkExport', options.exportDate, read.map((r) => r.page));
   const merged = mergePageMetadata(read.map((r) => r.page));
-  const findings: ExportWalkFinding[] = [...merged.findings, ...pageReadTimeFindings(read.map((r) => r.page))];
+  const findings: ExportWalkFinding[] = [...merged.findings, ...pageReadTimeFindings(read.map((r) => r.page)), ...copyFindings];
   const incomplete: string[] = [];
   const notes: string[] = [];
 
@@ -570,7 +587,9 @@ function chainKindOf(chainKey: string): 'platform-ops' | 'schema' | 'record' {
  * serves that org's record chains, which an org admin's listing of
  * `GET /v1/audit-vault/checkpoints` names (a listing naming no platform-ops
  * checkpoint and one schema chain); schema chains are never in the bulk
- * export. A `recordId` filter serves that chain alone. Then each checkpoint:
+ * export. A `recordId` filter serves that chain alone. The filters below
+ * apply to every chain served, the platform-ops chain as much as a record
+ * chain. Then each checkpoint:
  * under a `to` bound, one signed more than `TO_BOUND_SKEW_SECONDS` before it
  * is inside the query, one signed later cannot be placed; an `agentId` or
  * `from` filter, or a query the pages do not establish, places none.
@@ -630,8 +649,7 @@ function judgeUnheldChains(input: {
     if (filter.recordId !== null) {
       return chainKey === filter.recordId.toLowerCase() ? { place: 'in', why: '' } : { place: 'out', why: `the walk's query reads record ${filter.recordId} alone` };
     }
-    if (kind === 'platform-ops') {
-      if (platformWalk) return { place: 'in', why: '' };
+    if (kind === 'platform-ops' && !platformWalk) {
       return orgWalk ? { place: 'out', why: 'the platform-ops chain, which a walk under an org admin key does not serve' } : { place: 'undecided', why: 'the pages do not show whether the walk was read under a platform key, which serves the platform-ops chain' };
     }
     if (!platformWalk) {

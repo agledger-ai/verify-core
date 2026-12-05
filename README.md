@@ -897,7 +897,13 @@ signature and key window) and held to the entry at its position, so a
 disagreement fails `CHECKPOINT_HASH_MISMATCH`. One signed before the walk's
 read time above the last entry of a chain whose tip the walk establishes
 fails `CHECKPOINT_ROW_MISSING`. A slice from position 1 whose last position
-a checkpoint signs is `whole` through that position.
+a checkpoint signs is `whole` through that position. Each listed checkpoint
+is reported in `chains[].heldTo.checkpoints` with its `outcome`: `agrees`,
+`disagrees` (its envelope fails, or the walk's entries differ from it),
+`unchecked` (signed under an algorithm this host cannot compute; the chain
+reads `unverifiable`), `not_comparable` (a position the walk does not hold or
+cannot judge) or `not_evidence` (unsigned, set aside by `distrustedKeys`, or
+not a checkpoint row).
 
 A listed checkpoint or anchor document of a chain the walk holds no entry of
 is held to the walk's query, and `chainSet` reports it. A walk under a
@@ -913,7 +919,8 @@ time fails `CHECKPOINT_ROW_MISSING` (a listing row) or `ANCHOR_CHAIN_CUT`
 names the chain. A checkpoint the pages cannot place inside or outside the
 query (another org's chain may be in a platform listing beside an org admin's
 walk, an anchor of a chain no org listing names, an `agentId` or `from`
-filter, a query the pages do not establish, a checkpoint this host could not
+filter on any chain, the platform-ops chain included, a query the pages do
+not establish, a checkpoint this host could not
 check) leaves `chainSet.state` `undecided` and the verdict at best
 `unanchored` (`capped`, reason `chain_set_undecided`).
 
@@ -936,7 +943,10 @@ whole (a walk under a platform key), those a bulk page carries
 (`exportMetadata.acknowledgedRewinds`, Server 4.0.0, served to every caller
 for the chains on that page, so an org admin's walk carries its own), and
 those you give as `acknowledgements` (as on a record export). Each is
-counted once.
+counted once. A page's item is held to its envelope as a record export's
+is: its unsigned `coveredRanges` must be its signed `coveredFindings` for the
+chains that page holds, or it fails `REWIND_ACKNOWLEDGEMENT_INVALID` and
+covers nothing.
 `anchors` reports every document's verdict and where the acknowledgements
 came from.
 
@@ -1233,8 +1243,11 @@ What each input binds:
 - **A tree head** is held to its own envelope. The claim signs the root as
   its subject digest and `chain_tip_hash`, the tree size as its position and
   `count`, `range` 0 to size minus 1, the org as `sub` (equal to `logId`), the
-  key id as `kid`, and `checkpointAt` as `iat` to the second. A served field
-  that differs fails `TENANT_CHECKPOINT_CLAIM_MISMATCH`. The key's window is
+  key id as `kid`, and the time it was signed as `iat`. A served field that
+  differs fails `TENANT_CHECKPOINT_CLAIM_MISMATCH`, and so does a
+  `checkpointAt` more than 300 seconds before the signed `iat`: the database
+  stamps that column when it writes the row, after the Server signed the
+  claim at its own clock. The key's window is
   placed at `checkpointAt`. A tree head with no `signingKeyId` written after
   the earliest key activation fails `TENANT_CHECKPOINT_UNSIGNED`; one written
   before it is reported `unsigned` and anchors nothing.
@@ -1245,7 +1258,10 @@ What each input binds:
   row carries the envelope (`cose_sign1`): its leaf hash is recomputed from
   those bytes (`TENANT_READ_LEAF_HASH_MISMATCH` when it differs from the
   served `leaf_hash`), its signature is verified, and its columns are held to
-  its claim (`TENANT_READ_CLAIM_MISMATCH`, `TENANT_READ_OIDC_MISMATCH`).
+  its claim (`TENANT_READ_CLAIM_MISMATCH`, `TENANT_READ_OIDC_MISMATCH`). Its
+  `read_at` is stamped when the row is written, after the claim was signed
+  (seconds after, on a large batch read), so it is held to be no more than 300
+  seconds before the signed `iat`, as on a whole dump.
 - **A walk** recomputes the root of every tree head whose size the leaves
   reach, from index 0 (`TENANT_CHECKPOINT_ROOT_MISMATCH`). A tree head above
   the last leaf given, or every tree head when the leaves start above 0, is

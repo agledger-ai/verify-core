@@ -16,6 +16,7 @@ import {
   objectKeyOf,
   PLATFORM_OPS,
   acknowledgedRewind,
+  pageAcknowledgedRewind,
   restoreEpochEnvelope,
   type CheckpointSpec,
   type Finding,
@@ -119,7 +120,7 @@ describe('verifyBulkExport: anchor documents', () => {
   it('accounts for the cut on an org admin\'s walk from the acknowledgements its own pages carry, each once', () => {
     const cut = doc(spec({ position: 5, tip: 'ab'.repeat(32) }));
     const covered = [{ recordId: RECORD, lo: 3, hi: 5, finding: 'rewound' }];
-    const item = acknowledgedRewind(key, { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, RECORD);
+    const item = pageAcknowledgedRewind(key, { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, [RECORD]);
     const carrying = page(recordRows());
     carrying.exportMetadata.acknowledgedRewinds = [item];
     const r = verifyBulkExport([carrying], { ...pin, anchorDocuments: [cut], exportDate: READ_AT });
@@ -133,11 +134,31 @@ describe('verifyBulkExport: anchor documents', () => {
     expect(twice.verdict).toBe('trusted');
     // One signed by a key the walk does not publish covers nothing.
     const forged = page(recordRows());
-    forged.exportMetadata.acknowledgedRewinds = [acknowledgedRewind(makeKey(), { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, RECORD)];
+    forged.exportMetadata.acknowledgedRewinds = [pageAcknowledgedRewind(makeKey(), { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, [RECORD])];
     const f = verifyBulkExport([forged], { ...pin, anchorDocuments: [cut], exportDate: READ_AT });
     expect(f.verdict).toBe('failed');
     expect(f.findings.map((x) => x.code)).toContain('CHAIN_SIGNATURE_MISSING_KEY');
     expect(f.anchors.verdicts[0]).toMatchObject({ kind: 'disagree', code: 'ANCHOR_CHAIN_CUT' });
+  });
+
+  it('fails a page acknowledgement whose unsigned coveredRanges are not its signed coveredFindings for the page\'s chains, as a record export does', () => {
+    const cut = doc(spec({ position: 5, tip: 'ab'.repeat(32) }));
+    const covered = [{ recordId: RECORD, lo: 3, hi: 5, finding: 'rewound' }, { recordId: '7b0c1d9e-1111-4222-8333-944455556666', lo: 1, hi: 2, finding: 'rewound' }];
+    const item = pageAcknowledgedRewind(key, { position: 1, iat: JUDGED_THROUGH - 10, coveredFindings: covered }, [RECORD]);
+    // The signed list names another chain too; the page carries only its own chain's range.
+    expect(item.coveredRanges).toEqual([{ recordId: RECORD, lo: 3, hi: 5, finding: 'rewound' }]);
+    const widened = page(recordRows());
+    widened.exportMetadata.acknowledgedRewinds = [{ ...item, coveredRanges: [{ recordId: RECORD, lo: 0, hi: 1000, finding: 'rewound' }] as never }];
+    const r = verifyBulkExport([widened], { ...pin, anchorDocuments: [cut], exportDate: READ_AT });
+    expect(r.verdict).toBe('failed');
+    expect(r.findings).toEqual([expect.objectContaining({ code: 'REWIND_ACKNOWLEDGEMENT_INVALID', page: 1 })]);
+    expect(r.findings[0]!.detail).toMatch(/^Page 1 exportMetadata\.acknowledgedRewinds\[0\] \(RESTORE_EPOCH [0-9a-f-]{36}\): the unsigned coveredRanges \[.*\] are not the signed coveredFindings for the chains the page holds \[.*\]\. It covers nothing\.$/);
+    // It covers nothing, so the cut reads as one.
+    expect(r.anchors.verdicts[0]).toMatchObject({ kind: 'disagree', code: 'ANCHOR_CHAIN_CUT' });
+    // The genuine copy reads trusted.
+    const genuine = page(recordRows());
+    genuine.exportMetadata.acknowledgedRewinds = [item];
+    expect(verifyBulkExport([genuine], { ...pin, anchorDocuments: [cut], exportDate: READ_AT }).verdict).toBe('trusted');
   });
 
   it('accounts for the cut on an org admin\'s walk with acknowledgements given from a platform walk\'s pages or as items', () => {
@@ -353,6 +374,44 @@ describe('verifyBulkExport: listed signed checkpoints', () => {
     expect(platform.capped.map((c) => c.reason)).toContain('chain_set_undecided');
     expect(() => verifyBulkExport([page(recordRows())], { checkpoints: {} as never })).toThrow(/checkpoints must be an array/);
     expect(() => verifyBulkExport([page(recordRows())], { checkpoints: [{}] as never })).toThrow(/checkpoints\[0\] is not/);
+  });
+});
+
+describe('verifyBulkExport: a filtered walk under a platform key', () => {
+  /** A platform key's walk whose cursors carry the query's scope, so the query is established from them. */
+  const platformWalk = (scope: Record<string, unknown>): BulkExportPage[] => {
+    const cursor = Buffer.from(JSON.stringify({ after_id: id(12), ...scope }), 'utf8').toString('base64url');
+    const shell = page(recordRows());
+    const { bulkExport: _logged, ...rest } = shell;
+    const batch = { exportBatchId: id(900), manifestId: id(901), recordCount: 1, queryHash: 'f'.repeat(64) };
+    return [
+      { ...rest, bulkExports: [batch], nextCursor: cursor },
+      { ...rest, data: [], bulkExports: [batch], nextCursor: null },
+    ];
+  };
+
+  it.each([
+    ['from', { from: '2026-01-01T00:00:00.000Z', to: null, recordId: null, agentId: null }, /reads entries written from 2026-01-01T00:00:00.000Z/],
+    ['agentId', { from: null, to: null, recordId: null, agentId: '7b0c1d9e-1111-4222-8333-000000000001' }, /reads entries of agent 7b0c1d9e-1111-4222-8333-000000000001 alone/],
+  ])('reads the platform-ops chain it holds no entry of as undecided under a %s filter, as it reads a record chain', (_name, scope, why) => {
+    const other = '7b0c1d9e-1111-4222-8333-944455556666';
+    const checkpoints = listed(listedRow(spec({ chainKey: other })), { ...listedRow(spec({ chainKey: PLATFORM_OPS })), chain: 'admin' });
+    const r = verifyBulkExport(platformWalk(scope), { ...pin, checkpoints, exportDate: READ_AT });
+    expect(r.query).toMatchObject({ established: true, source: 'cursor' });
+    expect(r.findings.map((f) => f.code)).not.toContain('CHECKPOINT_ROW_MISSING');
+    expect(r.valid).toBe(true);
+    expect(r.chainSet.state).toBe('undecided');
+    expect(r.chainSet.missing).toEqual([]);
+    expect(r.chainSet.undecided.map((u) => u.chainKey).sort()).toEqual([PLATFORM_OPS, other].sort());
+    for (const u of r.chainSet.undecided) expect(u.reason).toMatch(why);
+    expect(r.capped.map((c) => c.reason)).toContain('chain_set_undecided');
+  });
+
+  it('still fails the platform-ops chain it holds no entry of when the query reads every chain', () => {
+    const checkpoints = listed({ ...listedRow(spec({ chainKey: PLATFORM_OPS })), chain: 'admin' });
+    const r = verifyBulkExport(platformWalk({}), { ...pin, checkpoints, exportDate: READ_AT });
+    expect(r.findings.map((f) => f.code)).toContain('CHECKPOINT_ROW_MISSING');
+    expect(r.chainSet.missing).toEqual([PLATFORM_OPS]);
   });
 });
 

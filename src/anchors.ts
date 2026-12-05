@@ -773,6 +773,26 @@ export interface AcknowledgementReport {
 }
 
 /**
+ * Hold a bulk export page's `acknowledgedRewinds` item to its envelope, as a
+ * record export's is: the Server writes its unsigned `coveredRanges` as the
+ * signed `coveredFindings` that name a chain the page holds rows of, each
+ * with its `recordId`, in signed order. The reason they differ, or null when
+ * they agree or the envelope does not decode (which the acknowledgement's
+ * own verification reports).
+ */
+export function pageAcknowledgementCopyDisagreement(item: unknown, pageChainKeys: ReadonlySet<string>): string | null {
+  if (!isRecord(item) || typeof item['coseSign1'] !== 'string') return null;
+  const claim = decodeSignedClaim(Buffer.from(item['coseSign1'], 'base64'));
+  const signed = claim === null ? null : signedCoveredFindings(claim);
+  if (signed === null) return null;
+  const mine = signed.filter((f) => pageChainKeys.has(f.recordId.toLowerCase())).map((f) => ({ recordId: f.recordId, lo: f.lo, hi: f.hi, finding: f.finding }));
+  const ranges = item['coveredRanges'];
+  if (!Array.isArray(ranges)) return `it carries no coveredRanges, and its signed coveredFindings for the chains the page holds are ${JSON.stringify(mine)}`;
+  const copy = ranges.map((r: unknown) => (isRecord(r) ? { recordId: r['recordId'], lo: r['lo'], hi: r['hi'], finding: r['finding'] } : r));
+  return JSON.stringify(copy) === JSON.stringify(mine) ? null : `the unsigned coveredRanges ${JSON.stringify(copy)} are not the signed coveredFindings for the chains the page holds ${JSON.stringify(mine)}`;
+}
+
+/**
  * Verify the acknowledgements of lost history an export lists for its chain:
  * each envelope decodes as a platform-ops RESTORE_EPOCH at the position its
  * row names, under the kid its row names, verifies under an anchored key

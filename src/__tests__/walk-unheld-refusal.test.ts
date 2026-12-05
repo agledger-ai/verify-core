@@ -65,3 +65,18 @@ describe('an unheld chain\'s checkpoint this host cannot check', () => {
     expect(r.chainSet.undecided).toEqual([{ chainKey: OTHER, reason: 'a check of its checkpoint this host could not compute' }]);
   });
 });
+
+describe('a listed checkpoint of a held chain this host cannot check', () => {
+  it('reads outcome unchecked, not disagrees, and the chain unverifiable', () => {
+    const chainKey = base.exportMetadata.recordId;
+    const spec = { chainKey, position: 2, tip: String(base.entries[1]?.integrity.payloadHash), iat: JUDGED_THROUGH - 100 };
+    const pin = { trustAnchors: [`sha256:${key.digest}`, `sha256:${es.digest}`] };
+    const cp = { id: 'c2', recordId: chainKey, chain: 'record', chainPosition: 2, payloadHash: spec.tip, coseSign1: checkpointEnvelope(es, spec), signingKeyId: es.kid, createdAt: READ_AT };
+    const r = verifyBulkExport([page()], { ...pin, exportDate: READ_AT, checkpoints: [{ data: [cp] }] });
+    const chain = r.chains.find((c) => c.chainKey === chainKey);
+    expect(chain?.heldTo.checkpoints.map((o) => o.outcome)).toEqual(['unchecked']);
+    expect(chain?.heldTo.checkpoints[0]?.detail).toMatch(/could NOT BE CHECKED|cannot compute/);
+    expect(chain?.result.verdict).toBe('unverifiable');
+    expect(r.verdict).toBe('unverifiable');
+  });
+});

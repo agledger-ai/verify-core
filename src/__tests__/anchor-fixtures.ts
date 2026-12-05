@@ -143,6 +143,12 @@ export function acknowledgedRewind(key: TestKey, spec: EpochSpec, chainKey: stri
   };
 }
 
+/** The same acknowledgement as a bulk export page carries it: its ranges for the chains the page holds, each naming its chain. */
+export function pageAcknowledgedRewind(key: TestKey, spec: EpochSpec, pageChainKeys: readonly string[]): AcknowledgedRewindInput {
+  const item = acknowledgedRewind(key, spec, '');
+  return { ...item, coveredRanges: spec.coveredFindings.filter((f) => pageChainKeys.includes(f.recordId)).map((f) => ({ recordId: f.recordId, lo: f.lo, hi: f.hi, finding: f.finding })) as never };
+}
+
 /** The corpus export's chain (3 entries) re-signed under `key`, with `key` its only published key and no window. */
 export function exportUnder(key: TestKey): RecordAuditExportInput {
   const exp = resignedUnder(key);
