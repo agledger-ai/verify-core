@@ -2,10 +2,10 @@
   "description": "EXPORT-kind conformance corpus for @agledger/verify-core verifyAuditExport. Each vector is a REAL /audit-export document produced by the AGLedger Server, then tamper-transformed; pass/fail + canonical FailureCode are asserted by the corpus runner.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-12-05T14:55:05.989Z",
+  "generatedAt": "2026-12-16T18:38:11.293Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
-    "serverVersion": "4.0.0",
+    "serverVersion": "4.1.0",
     "formatVersion": "2.0"
   },
   "vectors": [

@@ -2,10 +2,10 @@
   "description": "SCHEMA-CHAIN-kind conformance vectors: each is a walk of GET /v1/audit-vault/schema-chain/export for one org or for the Server-wide chain, one file per page as the AGLedger Server served it, then tamper-transformed where it is a fail vector.",
   "formatVersion": "2.0",
   "canonicalization": "RFC8949-CDE",
-  "generatedAt": "2026-12-05T14:55:06.012Z",
+  "generatedAt": "2026-12-16T18:38:11.357Z",
   "provenance": {
     "producedBy": "AGLedger Server conformance generator",
-    "serverVersion": "4.0.0",
+    "serverVersion": "4.1.0",
     "formatVersion": "2.0"
   },
   "vectors": [
@@ -19,7 +19,7 @@
       ],
       "expectChains": [
         {
-          "chainKey": "3540e345-21c2-8503-8d77-442483517b9e",
+          "chainKey": "666a7727-81a6-8f7a-8372-45f62a90b1e7",
           "firstPosition": 1,
           "lastPosition": 5,
           "entries": 5
@@ -48,7 +48,7 @@
       ],
       "expectChains": [
         {
-          "chainKey": "3540e345-21c2-8503-8d77-442483517b9e",
+          "chainKey": "666a7727-81a6-8f7a-8372-45f62a90b1e7",
           "firstPosition": 1,
           "lastPosition": 5,
           "entries": 5
@@ -104,7 +104,7 @@
       ],
       "expectChains": [
         {
-          "chainKey": "3540e345-21c2-8503-8d77-442483517b9e",
+          "chainKey": "666a7727-81a6-8f7a-8372-45f62a90b1e7",
           "firstPosition": 1,
           "lastPosition": 5,
           "entries": 5
