@@ -1120,7 +1120,7 @@ export function extractHeaderAlg(protectedBstr: Uint8Array): number | null {
  * hex, matching the key id shape the Server's key registry uses. Returns null
  * when absent or malformed. The caller cross-checks it against the row's
  * `signingKeyId` column: the column is a denormalized convenience, the kid is
- * signed, so a rewritten column surfaces as drift (Server mirror: signing_key_drift).
+ * signed, so a rewritten column surfaces as CHAIN_SIGNING_KEY_DRIFT.
  */
 export function extractKid(protectedBstr: Uint8Array): string | null {
   try {

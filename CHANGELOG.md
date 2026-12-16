@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- The remediation text of `CHAIN_PAYLOAD_BINDING_MISMATCH` now ends with what to trust: the signed payload, not the columns.
 - `cborg` is pinned at 7.0.1, which carries the same code as 7.0.0.
 
 ## [4.0.0] - 2026-12-05

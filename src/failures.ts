@@ -11,9 +11,7 @@
  *   TENANT_*     org_admin_reads Merkle log + signed tree heads, their
  *                inclusion proofs and witness co-signatures
  *   KEY_*        the vault key statements themselves (the key registry)
- *   BATCH_*      entries signed through a batch head (the batched cadence);
- *                Server mirrors of `batch_unattested`, `batch_leaf_mismatch`
- *                and `batch_head_invalid`
+ *   BATCH_*      entries signed through a batch head (the batched cadence)
  *   HISTORY_*    what classical keys signed, held to the history seal an
  *                ML-DSA key signed at their retirement
  *   EXPORT_*     the pages of a cross-record export walk, held to each other,
@@ -44,56 +42,40 @@
  *   - CHAIN_EMPTY              a chain/vault with nothing to verify is a non-clean
  *                                verdict, never a silent pass.
  *
- * Codes that mirror a Server-side check:
- *   - CHAIN_ENTRY_UNSIGNED     Server mirror of `signature_missing`: an entry with
- *                                no signing key id after a signed entry in its
- *                                chain, or written at or after the earliest
+ * Codes for rules the Server's own chain verification also applies:
+ *   - CHAIN_ENTRY_UNSIGNED     an entry with no signing key id after a signed
+ *                                entry in its chain, or written at or after the earliest
  *                                activatedAt in the key set. Earlier unsigned
  *                                entries stay reduced coverage.
- *   - CHECKPOINT_UNSIGNED      Server mirror of `checkpoint_unsigned`: the same
- *                                instant, applied to an unsigned checkpoint.
+ *   - CHECKPOINT_UNSIGNED      the same instant, applied to an unsigned checkpoint.
  *   - TENANT_READ_LEAF_UNSIGNED and TENANT_CHECKPOINT_UNSIGNED  the same two
- *                                rules on the org_admin_reads log (Server
- *                                `leaf_signature_missing`, `checkpoint_unsigned`).
- *   - CHAIN_SIGNING_KEY_UNANCHORED  Server mirror of `signing_key_unanchored`:
- *                                the entry's key is not linked by signed key
- *                                statements to a pinned trust anchor. With
+ *                                rules on the org_admin_reads log.
+ *   - CHAIN_SIGNING_KEY_UNANCHORED  the entry's key is not linked by signed key
+ *                                statements to a pinned trust anchor.
  *                                CHECKPOINT_KEY_UNANCHORED,
  *                                TENANT_READ_KEY_UNANCHORED and
- *                                TENANT_CHECKPOINT_KEY_UNANCHORED for the
- *                                Server's `checkpoint_key_unanchored` and
- *                                `leaf_key_unanchored`.
+ *                                TENANT_CHECKPOINT_KEY_UNANCHORED say the same of
+ *                                a checkpoint, a read-log leaf and a read-log
+ *                                tree head.
  *   - CHECKPOINT_KEY_NOT_YET_ACTIVE, CHECKPOINT_KEY_EXPIRED, and the
- *     TENANT_READ_KEY_* and TENANT_CHECKPOINT_KEY_* pairs  Server mirror of
- *                                `checkpoint_key_not_yet_active`,
- *                                `checkpoint_key_expired`, `leaf_key_not_yet_active`
- *                                and `leaf_key_expired`: a vault checkpoint, a
+ *     TENANT_READ_KEY_* and TENANT_CHECKPOINT_KEY_* pairs  a vault checkpoint, a
  *                                read-log leaf or a read-log tree head written
  *                                outside its signing key's signed window, by
  *                                the rule CHAIN_KEY_NOT_YET_ACTIVE and
  *                                CHAIN_KEY_EXPIRED apply to entries.
- *   - CHECKPOINT_ACCOUNTED_ONLY, CHECKPOINT_ACCOUNTED_RUN_EXCEEDED  Server mirror
- *                                of `accounted_checkpoint_only` and
- *                                `checkpoint_accounted_run_exceeded`: what a
+ *   - CHECKPOINT_ACCOUNTED_ONLY, CHECKPOINT_ACCOUNTED_RUN_EXCEEDED  what a
  *                                chain is left with when the checkpoints a
  *                                distrustedKeys entry accounts for are set aside.
  *   - KEY_STATEMENT_INVALID, KEY_CLOSURE_INVALID, CHAIN_KEY_WINDOW_DRIFT
- *                                Server mirrors of the key registry findings
- *                                `key_statement_invalid`, `key_closure_invalid`
- *                                and `key_window_drift`. They are about the
- *                                registry, not about any one entry.
+ *                                findings about the key registry, not about any
+ *                                one entry.
  *   - CHECKPOINT_CLAIM_MISMATCH, TENANT_READ_CLAIM_MISMATCH,
- *     TENANT_CHECKPOINT_CLAIM_MISMATCH  Server mirrors of the vault's
- *                                `checkpoint_claim_mismatch` and the read log's
- *                                `leaf_claim_mismatch` and
- *                                `checkpoint_claim_mismatch`: the claim signed
+ *     TENANT_CHECKPOINT_CLAIM_MISMATCH  the claim signed
  *                                inside the envelope does not decode, or says
  *                                something the row's columns do not.
  *
- * Server-side cert re-checks are not mirrored here. The Server's chain
- * verification also reports `cert_missing`, `cert_actor_drift`,
- * `cert_window_drift`, `cert_expired` and `agent_signature_invalid`, by
- * comparing what an entry sealed in `predicate.on_behalf_of.cert` against the
+ * The Server's chain verification also re-checks an entry's cert, by comparing
+ * what an entry sealed in `predicate.on_behalf_of.cert` against the
  * Server's cert record. Neither the export nor the dump carries that
  * record, so an offline verifier cannot reproduce those comparisons, and it
  * does not need to: it trusts only the signed bytes, which already fix the
@@ -223,7 +205,7 @@ const SUGGESTIONS: Record<FailureCode, string> = {
   CHAIN_COSE_HEADER_MISMATCH:
     'The position/previousHash signed in the COSE protected header disagree with the row columns. The visible columns were renumbered after signing. Trust the signed header, not the columns.',
   CHAIN_PAYLOAD_BINDING_MISMATCH:
-    'The signed payload\'s structure no longer matches the canonical projection of the row columns it is bound to: the visible (denormalised) payload was altered after signing. This is a binding-integrity failure, not a judgement on content.',
+    'The signed payload\'s structure no longer matches the canonical projection of the row columns it is bound to: the visible (denormalised) payload was altered after signing. Trust the signed payload, not the columns.',
   CHAIN_OIDC_ACTOR_MISMATCH:
     'The denormalised actor OIDC issuer/subject columns disagree with the identity signed in predicate.on_behalf_of. The actor columns were tampered with after signing.',
   CHAIN_SIGNATURE_INVALID:

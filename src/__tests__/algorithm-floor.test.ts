@@ -27,7 +27,7 @@ import type { NormalizedEntry, VerificationKey } from '../chain.js';
  *     signature length, after algorithm resolution, and on an entry that
  *     names a key it is a signature failure, never an unsigned entry;
  *   - the signature-covered kid (label 4) is cross-checked against the row's
- *     signingKeyId column (Server mirror: signing_key_drift);
+ *     signingKeyId column;
  *   - untagged COSE_Sign1 is rejected, matching the Server's decoder.
  */
 

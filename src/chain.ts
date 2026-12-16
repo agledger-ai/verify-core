@@ -1270,7 +1270,7 @@ function verifyEntry(
   // and fails CHAIN_SIGNATURE_MISSING_KEY below: a truthiness shortcut here
   // would let a tampered signingKeyId:"" row skip its signature check.
   if (entry.signingKeyId === null) {
-    // Server mirror of `signature_missing`. An unsigned entry is reduced
+    // The Server applies the same rule. An unsigned entry is reduced
     // coverage only where the install had not yet begun to sign: before any
     // signed entry in this chain, and before the earliest key activation.
     // Anywhere else no process of the install could have written it; it is
@@ -1347,7 +1347,7 @@ function verifyEntry(
     );
   }
 
-  // Signed-kid binding (Server mirror: signing_key_drift), ahead of every
+  // Signed-kid binding, ahead of every
   // question about the key, as the Server orders it. The row's signingKeyId
   // column selected the key above, but the column is a denormalized
   // convenience; the kid at protected-header label 4 is signature-covered. A
@@ -1366,7 +1366,7 @@ function verifyEntry(
     );
   }
 
-  // Input-gated: key anchoring (Server mirror: signing_key_unanchored). Runs
+  // Input-gated: key anchoring. Runs
   // when a key-statement walk marked the registry. A key nothing signed links
   // to a pinned anchor is one anything with write access to the Server's
   // database can register, so an entry under it is a forgery until shown
