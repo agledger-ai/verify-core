@@ -1,0 +1,5 @@
+rules:
+  dependabot-cooldown:
+    config:
+      # Matches default-days in dependabot.yml; the audit's own default is 7.
+      days: 1

@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: "weekly"
     cooldown:
-      default-days: 7
+      default-days: 1
     groups:
       actions:
         patterns: ["*"]
@@ -17,7 +17,7 @@ updates:
     schedule:
       interval: "weekly"
     cooldown:
-      default-days: 7
+      default-days: 1
     groups:
       npm-minor-patch:
         update-types: ["minor", "patch"]
