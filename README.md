@@ -71,9 +71,8 @@ Read `verdict` rather than `valid`: a valid result with no `trustAnchors` is
   finding, a count that does not hold) is `failed`, whatever else is
   uncomputed beside it.
 
- An option the function does not
-read throws `TypeError` rather than being ignored, so a misspelt option, or
-the old name `requireOutOfBandKeys` (the option is `requireSuppliedKeys`),
+`verifyAuditExport` throws `TypeError` for an option it does not read, so a
+misspelt option, or the old name `requireOutOfBandKeys` (the option is `requireSuppliedKeys`),
 cannot turn a check off without a word.
 
 ## What it verifies
