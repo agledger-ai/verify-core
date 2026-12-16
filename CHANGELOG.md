@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Changed
+
+- `cborg` is pinned at 7.0.1, which carries the same code as 7.0.0.
+
 ## [4.0.0] - 2026-12-05
 
 Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and an announced issuer change appear only in a 4.0.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.

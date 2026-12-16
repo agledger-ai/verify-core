@@ -35,13 +35,13 @@
     "prepublishOnly": "npm run build && npm run lint:pkg"
   },
   "dependencies": {
-    "cborg": "7.0.0"
+    "cborg": "7.0.1"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.3",
     "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@types/node": "^24.13.3",
-    "oxlint": "1.96.0",
+    "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
     "publint": "^0.3.22",
     "typescript": "^7.0.2",
