@@ -1611,6 +1611,16 @@ function checkOidcActor(
   // columns MUST equal the identity signed in predicate.on_behalf_of.oidc.
   if (synthesized === true || (synthesized === undefined && (rowIss !== null || rowSub !== null))) {
     const obo = extractOnBehalfOfClaim(payloadBstr);
+    if (synthesized === true && !isActorOnBehalfOf(obo)) {
+      return fail(
+        scopeId,
+        position,
+        'CHAIN_OIDC_ACTOR_MISMATCH',
+        obo === null
+          ? 'actor_oidc_synthesized=true but the entry signs no predicate.on_behalf_of.'
+          : 'actor_oidc_synthesized=true but the signed predicate.on_behalf_of is a caller\'s assertion or a delegation, not the actor\'s own identity.',
+      );
+    }
     const signedOidc =
       obo !== null && typeof obo['oidc'] === 'object' && obo['oidc'] !== null
         ? (obo['oidc'] as Record<string, unknown>)
@@ -1640,7 +1650,27 @@ function checkOidcActor(
       `actor_oidc_synthesized=false but iss/sub populated (${rowIss ?? 'null'}/${rowSub ?? 'null'}).`,
     );
   }
+  // The flag is held to the signed bytes too, so clearing it together with
+  // the pair does not pass.
+  if (synthesized === false && isActorOnBehalfOf(extractOnBehalfOfClaim(payloadBstr))) {
+    return fail(
+      scopeId,
+      position,
+      'CHAIN_OIDC_ACTOR_MISMATCH',
+      'actor_oidc_synthesized=false but the signed predicate.on_behalf_of is the actor\'s own identity (not asserted, no delegation binding).',
+    );
+  }
   return null;
+}
+
+/**
+ * Whether a signed `on_behalf_of` is the actor's own identity, the one shape
+ * the Server writes with `actor_oidc_synthesized` set. A caller's assertion
+ * carries `provenance: 'asserted'` and a validated delegation carries its
+ * `binding`.
+ */
+function isActorOnBehalfOf(obo: Record<string, unknown> | null): boolean {
+  return obo !== null && obo['provenance'] !== 'asserted' && obo['binding'] === undefined;
 }
 
 /**

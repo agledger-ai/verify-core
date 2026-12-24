@@ -178,6 +178,20 @@ export function leavesUnder(key: TestKey, n: number, shiftSeconds = 0): OrgReadD
   return out;
 }
 
+/**
+ * `row` as an agent reader's leaf: the signed actor is the agent's key with
+ * the agent as its owner, the way the Server signs a read by a permit's
+ * approver. The row keeps its org.
+ */
+export function agentReaderLeaf(key: TestKey, row: OrgReadDumpRow, agentId: string): OrgReadDumpRow {
+  const { header, statement } = decoded(row.cose_sign1);
+  const actor = (header.get(15) as Map<number, unknown>).get(-65539) as Map<number, unknown>;
+  actor.set(2, 'agent');
+  actor.set(3, Uint8Array.from(uuidBytes(agentId)));
+  const envelope = signedEnvelope(key, header, statement);
+  return { ...row, leaf_hash: leafHashOf(envelope), cose_sign1: envelope.toString('base64') };
+}
+
 export interface CheckpointSpec {
   treeSize: number;
   rootHash: string;

@@ -1298,6 +1298,49 @@ console.log(root === leaf, verifyOrgReadInclusion(leaf, 0, 1, [], root!)); // tr
 value is: `org-read-checkpoint`, `org-read-checkpoints`, `org-read-proof`,
 `org-read-entries`, `org-read-entry`, or `null`.
 
+## Permits
+
+A permit is a record whose `criteria` is one proposed action, approved before
+the action runs and then redeemed. Its audit export holds a `RECORD_CREATED`
+entry and `PERMIT_APPROVED`, `PERMIT_DENIED`, `PERMIT_REVOKED` and
+`PERMIT_REDEEMED` entries, which `verifyAuditExport` verifies like any others.
+
+`verifyPermitEvidence` reads the permit off that export: who asked for which
+action, who decided and when, and every use. It verifies the chain with the
+options you pass, the same ones `verifyAuditExport` takes, and runs the checks
+the Server's `GET /v1/records/{id}/permit-evidence` runs, under the same
+names:
+
+```ts
+import { verifyPermitEvidence } from '@agledger/verify-core';
+
+const evidence = verifyPermitEvidence(exportDocument, { trustAnchors: ['sha256:<hex>'] });
+if (evidence !== null) {
+  console.log(evidence.overall); // 'consistent' | 'inconsistent'
+  console.log(evidence.decision.actor, evidence.redemptions);
+  for (const check of evidence.checks) console.log(check.name, check.passed, check.detail);
+}
+```
+
+It returns `null` for an export that is not a permit's.
+
+| Check | Fails when |
+|---|---|
+| `chain_intact` | `verifyAuditExport` does not verify the export. |
+| `decider_is_separate` | The approver is the agent that created the permit or the party `requestedBy` names, by agent id or by an OIDC identity the entries record, or approved with an admin key that names no person. |
+| `action_digest_consistent` | The creation entry's `criteria` do not hash to its `actionDigest`, or a later permit entry names another digest. |
+| `redemptions_within_approval` | A redemption has no approval before it, or its envelope signs a time more than 30 seconds past the approval's deadline. |
+| `redemption_numbers_complete` | The redemptions are not numbered 1 to n in order, two carry one `requestId`, or there are more than the approval allowed. |
+| `no_redemption_after_end` | A redemption follows the entry that denied, revoked or expired the permit. |
+
+`notChecked` lists what the export cannot show, such as the record row and the
+stored redemption rows, which the Server's own route compares with the chain.
+
+`actionDigest(criteria)` returns the digest the Server puts on a permit:
+SHA-256, lowercase hex, over the RFC 8785 canonical form of `criteria`. Compute
+it over the action about to be performed and send it to
+`POST /v1/records/{id}/redeem`.
+
 ## Canonical failure taxonomy
 
 Every failure is a canonical SCREAMING_SNAKE `FailureCode`. Importing the

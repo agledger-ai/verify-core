@@ -122,6 +122,8 @@ export interface OrgReadEntryInput {
   recordId: string;
   callerKeyId: string | null;
   callerOidc?: { iss: string; sub: string } | null;
+  /** The agent the reading key belongs to, when the reader was an agent (a permit's approver). */
+  callerAgentId?: string | null;
   filterApplied: string;
   readContext: string;
   exportBatchId: string | null;
@@ -719,7 +721,11 @@ function judgeLeafEnvelope(leaf: LeafView, previousHash: string | null | undefin
         ['export_batch_id', traces['export_batch_id'] ?? null, row['export_batch_id'] ?? null],
         ['reader_key_id', claim.predicate['reader_key_id'], readerKeyId],
         ['actor key_id', actor?.key_id, callerKeyId],
-        ['actor owner_id (the org)', actor?.owner_id, typeof row['org_id'] === 'string' ? row['org_id'].toLowerCase() : row['org_id']],
+        // An agent's leaf signs the agent as its owner, so its org is not in
+        // the signed actor; any other reader's owner is the org the log is of.
+        ...(actor?.role === 'agent'
+          ? []
+          : [['actor owner_id (the org)', actor?.owner_id, typeof row['org_id'] === 'string' ? row['org_id'].toLowerCase() : row['org_id']] as [string, unknown, unknown]]),
       ]) ?? readLogStampDisagreement('read_at', claim.iat, row['read_at']);
   if (disagreement !== null) return fail('TENANT_READ_CLAIM_MISMATCH', `the leaf's claim does not match its row: ${disagreement}.`);
   const signed = claim as SignedClaim;

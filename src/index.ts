@@ -40,6 +40,14 @@ export type {
 } from './chain.js';
 
 export { NOT_A_RECORD_EXPORT, auditVaultExportKind, capVerdict, verifyAuditExport } from './audit-export.js';
+export { PERMIT_EVIDENCE_CHECKS, REDEMPTION_MAX_LEAD_SECONDS, actionDigest, isPermitExport, verifyPermitEvidence } from './permit-evidence.js';
+export type {
+  PermitEvidence,
+  PermitEvidenceActor,
+  PermitEvidenceCheck,
+  PermitEvidenceCheckName,
+  PermitEvidenceNotChecked,
+} from './permit-evidence.js';
 export type {
   VerdictCap,
   VerdictCapReason,

@@ -12,7 +12,7 @@ import {
 } from '../index.js';
 import { suggestion } from '../failures.js';
 import { T0, T1, makeKey, statement } from './key-statements-helpers.js';
-import { CHECKPOINT_AT, checkpointUnder, keyDocument, leavesUnder, proofOf, rootOf, serverReadLog, testLog } from './read-log-fixtures.js';
+import { CHECKPOINT_AT, agentReaderLeaf, checkpointUnder, keyDocument, leavesUnder, proofOf, rootOf, serverReadLog, testLog } from './read-log-fixtures.js';
 
 describe('the read log a Server served', () => {
   const real = serverReadLog();
@@ -321,6 +321,20 @@ describe('an inclusion proof', () => {
     expect(backdated.brokenAt?.detail).toMatch(/the served read_at \S+ is more than 300 seconds before the signed iat \d+ \(\S+\), and the Server stamps it when it writes the row, after it signs the claim\.$/);
     const oidc = verifyOrgReadProof(proofOf(t.hashes, 1), t.checkpoint, { ...t.rows[1]!, actor_oidc_iss: 'https://idp.example', actor_oidc_sub: 'someone' }, opts);
     expect(oidc.brokenAt?.code).toBe('TENANT_READ_OIDC_MISMATCH');
+  });
+  it('reads an agent reader\'s leaf, whose signed owner is the agent and not the org', () => {
+    const t = testLog(1);
+    const opts = { publicKeys: t.keys, trustAnchors: [t.pin] };
+    const leaf = agentReaderLeaf(t.key, t.rows[0]!, '01a2a98b-4447-7a71-bbdd-fce45d834e72');
+    const r = verifyOrgReadLog([leaf], [], opts);
+    expect(r.findings).toEqual([]);
+    expect(r.valid).toBe(true);
+    // The reading key is still held to the signed actor.
+    const other = verifyOrgReadLog([{ ...leaf, caller_key_id: '16089b1c-0000-4000-8000-000000000000' }], [], opts);
+    expect(other.findings[0]?.code).toBe('TENANT_READ_CLAIM_MISMATCH');
+    // Any other reader's owner is the org the log is of.
+    const moved = verifyOrgReadLog([{ ...t.rows[0]!, org_id: '01a2a98b-4447-7a71-bbdd-fce45d834e72' }], [], opts);
+    expect(moved.findings[0]?.code).toBe('TENANT_READ_CLAIM_MISMATCH');
   });
 });
 

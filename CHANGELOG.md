@@ -6,7 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- `verifyPermitEvidence` reads a permit off its record audit export (who asked, who decided, every use) and runs the checks the Server's permit-evidence route runs, under the same names. `isPermitExport` says whether an export is a permit's.
+- `actionDigest(criteria)`: the digest the Server puts on a permit, for the redeem call.
+
+### Fixed
+
+- `verifyOrgReadLog` and `verifyOrgReadProof` read a leaf written for an agent reader, such as a permit's approver. That leaf signs the agent as its owner, and it was reported `TENANT_READ_CLAIM_MISMATCH` against the org.
+
 ### Changed
+
+- The `actorOidcSynthesized` flag is held to the signed `on_behalf_of`: set on an entry that signs none, or that signs a caller's assertion or a delegation, and cleared on an entry that signs the actor's own identity, both report `CHAIN_OIDC_ACTOR_MISMATCH`.
 
 - npm keywords. The README says which function refuses an option it does not read.
 

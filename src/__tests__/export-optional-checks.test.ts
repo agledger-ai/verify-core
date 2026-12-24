@@ -111,6 +111,20 @@ describe('export-path optional checks (Pass-2 wire parity)', () => {
   // the two directions carry different codes. Both used to report
   // CHAIN_KEY_EXPIRED, which sent a consumer investigating rotation when the
   // real condition was a backdated entry or clock skew.
+  it('holds the synthesized flag itself to the signed on_behalf_of', () => {
+    // The flag set, with the pair left null, on an entry that signs no
+    // on_behalf_of: nothing in the pair disagrees, and the flag does.
+    const exp = loadValid();
+    const first = exp.entries[0] as Record<string, unknown>;
+    first.actorOidcSynthesized = true;
+    first.actorOidcIss = null;
+    first.actorOidcSub = null;
+    const result = verifyAuditExport(exp);
+    expect(result.valid).toBe(false);
+    expect(result.brokenAt?.code).toBe('CHAIN_OIDC_ACTOR_MISMATCH');
+    expect(JSON.stringify(result.brokenAt)).toMatch(/signs no predicate\.on_behalf_of/);
+  });
+
   it('reports CHAIN_KEY_NOT_YET_ACTIVE when entries predate key activation', () => {
     const exp = loadValid();
     const [keyId] = Object.keys(exp.exportMetadata.signingKeyWindows ?? {});
