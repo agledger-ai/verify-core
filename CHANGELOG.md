@@ -4,7 +4,7 @@ All notable changes to `@agledger/verify-core` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.1.0] - 2026-12-24
 
 ### Added
 
@@ -18,7 +18,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Changed
 
 - The `actorOidcSynthesized` flag is held to the signed `on_behalf_of`: set on an entry that signs none, or that signs a caller's assertion or a delegation, and cleared on an entry that signs the actor's own identity, both report `CHAIN_OIDC_ACTOR_MISMATCH`.
-
 - npm keywords. The README says which function refuses an option it does not read.
 
 ## [4.0.1] - 2026-12-16
