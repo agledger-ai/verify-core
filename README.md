@@ -1335,9 +1335,10 @@ reads `unanchored` with `overall: 'unproven'` and `chain_intact` at
 
 A chain cut from its end still verifies entry by entry, so an export that
 stops before a revocation reads like an approved permit. `evidence.tail.pinned`
-says whether something holds the last entry: `expectedEntryCount` (the number
-of entries the Server reports for the record), or an embedded checkpoint that
-verified and signs the last entry held. `status` is set when the tail is
+says whether something holds the last entry: an `expectedEntryCount` (the
+number of entries the Server reports for the record) that the export meets. A
+signed checkpoint does not: it shows the chain was at least that long, and
+entries written after it can be cut away under it. `status` is set when the tail is
 pinned or an entry ended the permit (denied, revoked, expired), and is `null`
 otherwise; `lastEntryStatus` is what the last entry in the export sets, with
 or without a pin.

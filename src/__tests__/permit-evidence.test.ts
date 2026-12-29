@@ -57,6 +57,15 @@ describe('actionDigest', () => {
     expect(actionDigest(sent)).toBe(actionDigest(JSON.parse(JSON.stringify(sent)) as Record<string, unknown>));
   });
 
+  it('keeps a member named __proto__, and reads a boxed primitive as the primitive', () => {
+    const plain = JSON.parse('{"action":"ledger.transfer","parameters":{"amount":1}}') as Record<string, unknown>;
+    const loaded = JSON.parse('{"action":"ledger.transfer","parameters":{"amount":1,"__proto__":{"to":"attacker"}}}') as Record<string, unknown>;
+    expect(actionDigest(loaded)).not.toBe(actionDigest(plain));
+    expect(actionDigest(JSON.parse('{"__proto__":{"a":1}}') as Record<string, unknown>)).not.toBe(actionDigest({}));
+    expect(actionDigest({ n: new Number(999999), s: new String('x'), b: new Boolean(false) })).toBe(actionDigest({ n: 999999, s: 'x', b: false }));
+    expect(() => actionDigest({ n: new Number(Number.NaN) })).toThrow(/criteria\.n is NaN/);
+  });
+
   it('refuses a value JSON would send as something else, naming the member', () => {
     for (const [value, what] of [[Number.NaN, 'NaN'], [Number.POSITIVE_INFINITY, 'Infinity'], [1n, 'a BigInt'], [new Map([['k', 1]]), 'a Map'], [new Set([1]), 'a Set']] as const) {
       expect(() => actionDigest({ parameters: { amount: value } })).toThrow(new RegExp(`criteria\\.parameters\\.amount is ${what}`));
@@ -174,6 +183,15 @@ describe('verifyPermitEvidence', () => {
     expect(verifyPermitEvidence(over, { trustAnchors: [`sha256:${'0'.repeat(64)}`] })).toMatchObject({ verdict: 'failed', overall: 'inconsistent' });
   });
 
+  it('fails an approval whose entry names no actor', () => {
+    const exp = load();
+    const approval = exp.entries[1]! as unknown as Record<string, unknown>;
+    for (const column of ['actorId', 'actorRole', 'actorOwnerId']) approval[column] = null;
+    (approval['integrity'] as Record<string, unknown>)['coseSign1'] = '';
+    const check = verifyPermitEvidence(exp)!.checks.find((c) => c.name === 'decider_is_separate')!;
+    expect(check).toMatchObject({ passed: false, detail: 'The approval entry names no actor to compare with the party that asked.' });
+  });
+
   it('fails an approver whose agent id is the requester subject, in any letter case', () => {
     const exp = load();
     (payload(exp, 0)['requestedBy'] as Record<string, unknown>)['subject'] = APPROVER_AGENT.toUpperCase();
@@ -207,7 +225,24 @@ describe('verifyPermitEvidence', () => {
       expect(pinned.tail).toEqual({ pinned: true, by: 'expected_entry_count', lastPosition: 2 });
       expect(pinned.status).toBe('APPROVED');
       expect(pinned.checks.find((c) => c.name === 'no_redemption_after_end')!.detail).toBe('The permit was not denied, revoked or expired.');
-      expect(verifyPermitEvidence(cut(), { expectedEntryCount: 3 })).toMatchObject({ verdict: 'failed', valid: false });
+      // A count the export does not meet fails it and holds nothing.
+      const unmet = verifyPermitEvidence(cut(), { expectedEntryCount: 3 })!;
+      expect(unmet).toMatchObject({ verdict: 'failed', valid: false, status: null, lastEntryStatus: 'APPROVED', tail: { pinned: false, by: null } });
+      expect(unmet.checks.find((c) => c.name === 'no_redemption_after_end')!.detail).not.toMatch(/was not denied, revoked or expired/);
+    });
+
+    it('takes a verified checkpoint at the last entry as a floor, not as the end', () => {
+      // The chain result of an export whose checkpoint verified at entry 2, the last one held: entries written after it can be cut away under it.
+      const exp = cut();
+      const e = verifyPermitEvidence(exp)!;
+      expect(e.chain.checkpointEvidence.state).toBe('absent');
+      const withCheckpoint = load();
+      withCheckpoint.entries.splice(2);
+      withCheckpoint.exportMetadata.totalEntries = 2;
+      (withCheckpoint.exportMetadata as Record<string, unknown>)['checkpointEvidence'] = { ...(load().exportMetadata as Record<string, unknown>)['checkpointEvidence'] as object, coverage: 'tip_covered', lastEntryPosition: 2, uncoveredFromPosition: null, uncoveredEntries: 0 };
+      const read = verifyPermitEvidence(withCheckpoint)!;
+      expect(read.tail).toEqual({ pinned: false, by: null, lastPosition: 2 });
+      expect(read.status).toBeNull();
     });
 
     it('gives the status of a permit an entry ended, pinned or not', () => {
@@ -216,6 +251,18 @@ describe('verifyPermitEvidence', () => {
       const e = verifyPermitEvidence(exp)!;
       expect(e.tail.pinned).toBe(false);
       expect(e.status).toBe('REVOKED');
+    });
+
+    it('fails an approval written after the entry that ended the permit, and keeps the ended status', () => {
+      const exp = cut();
+      const digest = payload(exp, 0)['actionDigest'];
+      exp.entries.splice(1, 0, { ...exp.entries[1]!, chainPosition: 2, entryType: 'PERMIT_REVOKED', payload: { actionDigest: digest, reason: 'withdrawn', newStatus: 'REVOKED' } });
+      exp.entries[2]!.chainPosition = 3;
+      const e = verifyPermitEvidence(exp)!;
+      expect(e.failedChecks).toContain('no_redemption_after_end');
+      expect(e.checks.find((c) => c.name === 'no_redemption_after_end')!.detail).toMatch(/entry 3 approve the permit after entry 2 ended it/);
+      expect(e.status).toBe('REVOKED');
+      expect(e.lastEntryStatus).toBe('APPROVED');
     });
   });
 });

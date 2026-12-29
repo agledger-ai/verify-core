@@ -55,9 +55,14 @@ export interface PermitEvidenceCheck {
  * entry (a revocation, say) can be missing from the export unseen.
  */
 export interface PermitEvidenceTail {
-  /** True when the caller gave `expectedEntryCount`, or the export's embedded checkpoint verified and signs the last entry held. */
+  /**
+   * True when the caller gave `expectedEntryCount` and the export holds
+   * exactly that many entries. A signed checkpoint does not pin the tail: it
+   * shows the chain was at least that long when it was signed, and entries
+   * written after it can be cut away under it.
+   */
   pinned: boolean;
-  by: 'expected_entry_count' | 'checkpoint' | null;
+  by: 'expected_entry_count' | null;
   /** The position of the last entry the export holds. */
   lastPosition: number | null;
 }
@@ -98,8 +103,9 @@ export interface PermitEvidence {
   failedChecks: PermitEvidenceCheckName[];
   /**
    * The permit's display status, when the export establishes it: an entry
-   * ended the permit (denied, revoked, expired), or the tail is pinned and
-   * the last entry's status therefore stands. Null otherwise.
+   * ended the permit (denied, revoked, expired; the status is that entry's),
+   * or the tail is pinned and the last entry's status therefore stands. Null
+   * otherwise.
    */
   status: string | null;
   /** The display status the last entry in this export sets, or null when no entry names one. With an unpinned tail a later entry is not ruled out. */
@@ -135,18 +141,14 @@ export interface PermitEvidence {
 
 type Entry = RecordAuditExportInput['entries'][number];
 type Verdict = [passed: boolean, detail: string];
-/** A caller-supplied count pins the tail; so does a verified embedded checkpoint that signs the last entry held. */
-function tailOf(entries: readonly Entry[], chain: VerifyExportResult, options: VerifyExportOptions): PermitEvidenceTail {
+/** A caller-supplied count that the export meets pins the tail. Nothing in the export does: its counts are unsigned, and its checkpoint is a floor. */
+function tailOf(entries: readonly Entry[], options: VerifyExportOptions): PermitEvidenceTail {
   const last = entries.at(-1);
   const lastPosition = last === undefined ? null : positionOf(last);
-  if (options.expectedEntryCount !== undefined) return { pinned: true, by: 'expected_entry_count', lastPosition };
-  const checkpoint = chain.checkpointEvidence;
-  if (checkpoint.state === 'verified' && checkpoint.position !== null && checkpoint.position === lastPosition) {
-    return { pinned: true, by: 'checkpoint', lastPosition };
-  }
-  return { pinned: false, by: null, lastPosition };
+  return options.expectedEntryCount !== undefined && options.expectedEntryCount === entries.length
+    ? { pinned: true, by: 'expected_entry_count', lastPosition }
+    : { pinned: false, by: null, lastPosition };
 }
-
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -178,11 +180,14 @@ function wireJson(value: unknown, path: string, inArray: boolean): unknown {
   if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
     return inArray ? refuse(value === undefined ? 'undefined in an array' : `a ${typeof value} in an array`) : undefined;
   }
+  // JSON writes a boxed primitive as the primitive.
+  if (value instanceof Number || value instanceof String || value instanceof Boolean) return wireJson(value.valueOf(), path, inArray);
   const withToJson = value as { toJSON?: unknown };
   if (typeof withToJson.toJSON === 'function') return wireJson((withToJson.toJSON as () => unknown).call(value), path, inArray);
   if (value instanceof Map || value instanceof Set) return refuse(value instanceof Map ? 'a Map' : 'a Set');
   if (Array.isArray(value)) return value.map((v, i) => wireJson(v, `${path}[${i}]`, true));
-  const out: Record<string, unknown> = {};
+  // No prototype, so a member named `__proto__` is kept as the member it is on the wire.
+  const out = Object.create(null) as Record<string, unknown>;
   for (const [k, v] of Object.entries(value)) {
     const sent = wireJson(v, `${path}.${k}`, false);
     if (sent !== undefined) out[k] = sent;
@@ -244,6 +249,7 @@ function readChain(entries: readonly Entry[]) {
     denied: first('PERMIT_DENIED'),
     revoked: first('PERMIT_REVOKED'),
     expired: entries.find((e) => e.entryType === 'RECORD_STATE_CHANGE' && payloadOf(e)['newState'] === 'TIMED_OUT'),
+    approvals: entries.filter((e) => e.entryType === 'PERMIT_APPROVED'),
     redeemed: entries.filter((e) => e.entryType === 'PERMIT_REDEEMED'),
   };
 }
@@ -283,6 +289,9 @@ function deciderIsSeparate({ created, approved, denied }: PermitChain): Verdict 
   }
   const approverId = approver.ownerId?.toLowerCase() ?? null;
   const identities = [oidc, approver.onBehalfOf].filter((id): id is Identity => id !== null);
+  if (approverId === null && identities.length === 0) {
+    return [false, 'The approval entry names no actor to compare with the party that asked.'];
+  }
   const creatorId = text(payloadOf(created)['principalAgentId'])?.toLowerCase() ?? null;
   if ((creatorId !== null && creatorId === approverId) || identities.some((id) => sameIdentity(id, credentialIdentity(created)))) {
     return [false, 'The approval was made by the agent that created the permit, or by the identity its creation entry records.'];
@@ -352,12 +361,15 @@ function noRedemptionAfterEnd(read: PermitChain, tail: PermitEvidenceTail): Verd
   if (!end) {
     return tail.pinned
       ? [true, 'The permit was not denied, revoked or expired.']
-      : [true, 'This export holds no denial, revocation or expiry entry. Nothing pins its last entry, so a later entry is not ruled out: verify with expectedEntryCount set to the number of entries the Server reports for this record.'];
+      : [true, 'This export holds no denial, revocation or expiry entry. Nothing pins its last entry, so a later entry is not ruled out: a checkpoint shows the chain was at least that long, not that it ends there. Verify with expectedEntryCount set to the number of entries the Server reports for this record.'];
   }
   const after = redeemed.filter((e) => positionOf(e) > positionOf(end)).map(positionOf);
-  return after.length === 0
+  if (after.length > 0) return [false, `Chain ${at(after)} redeem the permit after entry ${positionOf(end)} ended it.`];
+  // An ended permit stays ended: an approval written after the end is not one the Server gives.
+  const approvedAfter = read.approvals.filter((e) => positionOf(e) > positionOf(end)).map(positionOf);
+  return approvedAfter.length === 0
     ? [true, `Nothing was redeemed after chain entry ${positionOf(end)} ended the permit.`]
-    : [false, `Chain ${at(after)} redeem the permit after entry ${positionOf(end)} ended it.`];
+    : [false, `Chain ${at(approvedAfter)} approve the permit after entry ${positionOf(end)} ended it.`];
 }
 
 /** Whether a record audit export is a permit's: its creation entry signs an action digest, or it holds a permit entry. */
@@ -382,7 +394,7 @@ export function verifyPermitEvidence(exportData: RecordAuditExportInput, options
   const signed = payloadOf(created);
   const decided = approved ?? denied;
 
-  const tail = tailOf(entries, chain, options);
+  const tail = tailOf(entries, options);
   const verdicts: Record<PermitEvidenceCheckName, Verdict> = {
     chain_intact: chainIntact(chain, entries.length),
     decider_is_separate: deciderIsSeparate(read),
@@ -395,7 +407,9 @@ export function verifyPermitEvidence(exportData: RecordAuditExportInput, options
     passed ? 'passed' : name === 'chain_intact' && chain.verdict !== 'failed' ? 'not_established' : 'failed';
   const checks = PERMIT_EVIDENCE_CHECKS.map((name) => ({ name, passed: verdicts[name][0], outcome: outcomeOf(name, verdicts[name][0]), detail: verdicts[name][1] }));
   const failedChecks = checks.filter((c) => c.outcome === 'failed').map((c) => c.name);
-  const lastStatus = entries.map((e) => text(payloadOf(e)['newStatus']) ?? text(payloadOf(e)['status'])).findLast((s) => s !== null) ?? null;
+  const statusOf = (e: Entry): string | null => text(payloadOf(e)['newStatus']) ?? text(payloadOf(e)['status']);
+  const lastStatus = entries.map(statusOf).findLast((s) => s !== null) ?? null;
+  const ended = endOf(read);
   const iso = (v: unknown): string | null => {
     const ms = instantMs(v);
     return ms === null ? null : new Date(ms).toISOString();
@@ -407,7 +421,7 @@ export function verifyPermitEvidence(exportData: RecordAuditExportInput, options
     valid: chain.valid && failedChecks.length === 0,
     overall: failedChecks.length > 0 ? 'inconsistent' : checks.every((c) => c.passed) ? 'consistent' : 'unproven',
     failedChecks,
-    status: tail.pinned || endOf(read) !== undefined ? lastStatus : null,
+    status: ended !== undefined ? statusOf(ended) ?? lastStatus : tail.pinned ? lastStatus : null,
     lastEntryStatus: lastStatus,
     tail,
     actionDigest: text(signed['actionDigest']),

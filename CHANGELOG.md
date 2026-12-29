@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - `verifyPermitEvidence` reads a permit off its record audit export (who asked, who decided, every use) and runs the checks the Server's permit-evidence route runs, under the same names. `isPermitExport` says whether an export is a permit's.
 - The permit evidence carries its own `verdict` and `valid`: `failed` when any check fails, on a chain that verifies too, and the chain's verdict otherwise. An unmet pin reads `unanchored` and `overall: 'unproven'`, with `chain_intact` at `outcome: 'not_established'`.
-- `tail` says whether `expectedEntryCount` or a verified embedded checkpoint holds the export's last entry. `status` is given when it does or when an entry ended the permit; `lastEntryStatus` is what the last entry held sets.
+- `tail` says whether an `expectedEntryCount` the export meets holds its last entry; a signed checkpoint is a floor and holds nothing. `status` is given when it does or when an entry ended the permit; `lastEntryStatus` is what the last entry held sets.
 - `actionDigest(criteria)`: the digest the Server puts on a permit, for the redeem call. It hashes what `JSON.stringify` sends (a `Date` as its ISO string) and throws on a value JSON would send as something else: `NaN`, `Infinity`, a `BigInt`, a `Map`, a `Set`.
 
 ### Fixed
@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - The `actorOidcSynthesized` flag is held to the signed `on_behalf_of`: set on an entry that signs none, or that signs a caller's assertion or a delegation, and cleared on an entry that signs the actor's own identity, both report `CHAIN_OIDC_ACTOR_MISMATCH`.
 - npm keywords. The README says which function refuses an option it does not read.
+- `cborg` is pinned at 7.0.2, which carries the same code as 7.0.1.
 
 ## [4.0.1] - 2026-12-16
 
