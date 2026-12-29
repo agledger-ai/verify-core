@@ -288,9 +288,10 @@ function deciderIsSeparate({ created, approved, denied }: PermitChain): Verdict 
     return [false, 'The approval was made by the agent that created the permit, or by the identity its creation entry records.'];
   }
   const namesRequester = (id: Identity): boolean => subject === id.sub && (issuer === null || issuer === id.iss);
-  // An agent is the requester by `agentId`, or by a `subject` that is its id in any letter case.
-  const requesterAgentIds = [agentId, subject].map((id) => id?.toLowerCase() ?? null);
-  if ((approverId !== null && requesterAgentIds.includes(approverId)) || identities.some(namesRequester)) {
+  // An agent is the requester by `agentId`, or by a `subject` that is its own agent id in any letter case.
+  const isRequesterAgent = approverId !== null
+    && (agentId?.toLowerCase() === approverId || (approver.role === 'agent' && subject.toLowerCase() === approverId));
+  if (isRequesterAgent || identities.some(namesRequester)) {
     return [false, 'The approval was made by the party `requestedBy` names.'];
   }
   return [true, 'The approver is neither the creator nor the party `requestedBy` names, by every identity the entries record.'];
