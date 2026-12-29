@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { RecordAuditExportInput } from '../audit-export.js';
 import { PERMIT_EVIDENCE_CHECKS, actionDigest, isPermitExport, verifyPermitEvidence } from '../permit-evidence.js';
+import { published, resignedUnder } from './export-fixtures.js';
+import { T0, makeKey, ms, statement } from './key-statements-helpers.js';
 
 const HERE = import.meta.dirname;
 // A permit a Server approved and redeemed once: RECORD_CREATED, PERMIT_APPROVED, PERMIT_REDEEMED.
@@ -10,6 +12,27 @@ const load = (): RecordAuditExportInput =>
   JSON.parse(readFileSync(join(HERE, 'fixtures', 'permits', 'redeemed-export.json'), 'utf8')) as RecordAuditExportInput;
 const notAPermit = (): RecordAuditExportInput =>
   JSON.parse(readFileSync(join(HERE, '..', '..', 'testdata', 'conformance', 'export', 'valid.json'), 'utf8')) as RecordAuditExportInput;
+
+/**
+ * The permit export with its approval edited and every entry signed again
+ * under a key of the editor's own, which the returned pin anchors: what the
+ * holder of the vault key can write. The chain verifies; the permit does not hold.
+ */
+function resignedPermit(editApproval: (payload: Record<string, unknown>) => void): { exp: RecordAuditExportInput; pin: string } {
+  const key = makeKey();
+  const base = load();
+  editApproval(payload(base, 1));
+  const exp = resignedUnder(key, (i, stmt) => {
+    if (i === 1) editApproval((stmt['predicate'] as Record<string, unknown>)['payload'] as Record<string, unknown>);
+  }, base);
+  const m = exp.exportMetadata;
+  m.signingPublicKey = key.publicKey;
+  m.signingPublicKeys = { [key.kid]: key.publicKey };
+  m.signingKeyWindows = { [key.kid]: { activatedAt: ms(T0), retiredAt: null } };
+  m.anchoredFrom = `sha256:${key.digest}`;
+  m.signingKeyStatements = { [key.kid]: [published(statement('genesis', key, { signers: [key], activatedAt: T0 }), '2026-09-01T00:00:00.000100Z')] };
+  return { exp, pin: `sha256:${key.digest}` };
+}
 
 const APPROVER_AGENT = '01a2a98b-4447-7a71-bbdd-fce45d834e72';
 const failed = (e: ReturnType<typeof verifyPermitEvidence>): string[] => e!.checks.filter((c) => !c.passed).map((c) => c.name);
@@ -23,6 +46,24 @@ describe('actionDigest', () => {
     expect(actionDigest(Object.fromEntries(Object.entries(criteria).reverse()))).toBe(payload(exp, 0)['actionDigest']);
     expect(() => actionDigest([] as unknown as Record<string, unknown>)).toThrow(TypeError);
   });
+
+  it('hashes what JSON.stringify sends: a Date as its ISO string, a toJSON value as its result, an undefined member dropped', () => {
+    expect(actionDigest({ d: new Date(0) })).toBe(actionDigest({ d: '1970-01-01T00:00:00.000Z' }));
+    expect(actionDigest({ d: new Date(0) })).not.toBe(actionDigest({ d: new Date(1e12) }));
+    expect(actionDigest({ d: new Date(0) })).not.toBe(actionDigest({ d: {} }));
+    expect(actionDigest({ m: { toJSON: () => ({ amount: 5 }) } })).toBe(actionDigest({ m: { amount: 5 } }));
+    expect(actionDigest({ a: 1, b: undefined })).toBe(actionDigest({ a: 1 }));
+    const sent = { when: new Date(1e12), list: [1, 'two', { three: 3 }], n: 1e3, f: 1.0 };
+    expect(actionDigest(sent)).toBe(actionDigest(JSON.parse(JSON.stringify(sent)) as Record<string, unknown>));
+  });
+
+  it('refuses a value JSON would send as something else, naming the member', () => {
+    for (const [value, what] of [[Number.NaN, 'NaN'], [Number.POSITIVE_INFINITY, 'Infinity'], [1n, 'a BigInt'], [new Map([['k', 1]]), 'a Map'], [new Set([1]), 'a Set']] as const) {
+      expect(() => actionDigest({ parameters: { amount: value } })).toThrow(new RegExp(`criteria\\.parameters\\.amount is ${what}`));
+    }
+    expect(() => actionDigest({ list: [1, undefined] })).toThrow(/criteria\.list\[1\] is undefined in an array/);
+    expect(() => actionDigest({ list: [() => 1] })).toThrow(TypeError);
+  });
 });
 
 describe('verifyPermitEvidence', () => {
@@ -30,8 +71,10 @@ describe('verifyPermitEvidence', () => {
     const e = verifyPermitEvidence(load())!;
     expect(e.overall).toBe('consistent');
     expect(e.checks.map((c) => c.name)).toEqual([...PERMIT_EVIDENCE_CHECKS]);
+    expect(e.checks.every((c) => c.outcome === 'passed')).toBe(true);
     expect(e.chain.valid).toBe(true);
-    expect(e.status).toBe('REDEEMED');
+    expect(e).toMatchObject({ valid: true, verdict: e.chain.verdict, failedChecks: [] });
+    expect(e.lastEntryStatus).toBe('REDEEMED');
     expect(e.requestedBy).toEqual({ issuer: 'https://idp.example.com', subject: 'user:alice@example.com' });
     expect(e.decision).toMatchObject({ outcome: 'approved', statement: 'ok', redemptionsAllowed: 1 });
     expect(e.decision.actor).toMatchObject({ role: 'agent', ownerId: APPROVER_AGENT });
@@ -105,5 +148,74 @@ describe('verifyPermitEvidence', () => {
     const e = verifyPermitEvidence(exp)!;
     expect(failed(e)).toContain('no_redemption_after_end');
     expect(e.revocation?.reason).toBe('withdrawn');
+  });
+
+  it('fails the export as a whole when a check fails on a chain that verifies under the pinned key', () => {
+    const honest = resignedPermit(() => undefined);
+    expect(verifyPermitEvidence(honest.exp, { trustAnchors: [honest.pin] })).toMatchObject({ verdict: 'trusted', valid: true, overall: 'consistent' });
+    const { exp, pin } = resignedPermit((approval) => { approval['redemptionsAllowed'] = 0; });
+    const e = verifyPermitEvidence(exp, { trustAnchors: [pin] })!;
+    expect(e.chain).toMatchObject({ verdict: 'trusted', valid: true });
+    expect(e).toMatchObject({ verdict: 'failed', valid: false, overall: 'inconsistent', failedChecks: ['redemption_numbers_complete'] });
+    expect(e.checks.find((c) => c.name === 'redemption_numbers_complete')).toMatchObject({ passed: false, outcome: 'failed' });
+    expect(e.checks.find((c) => c.name === 'chain_intact')).toMatchObject({ passed: true, outcome: 'passed' });
+  });
+
+  it('reads an unmet pin as unproven, not as a failed permit', () => {
+    const e = verifyPermitEvidence(load(), { trustAnchors: [`sha256:${'0'.repeat(64)}`] })!;
+    expect(e.chain.verdict).toBe('unanchored');
+    expect(e).toMatchObject({ verdict: 'unanchored', valid: false, overall: 'unproven', failedChecks: [] });
+    const chainCheck = e.checks.find((c) => c.name === 'chain_intact')!;
+    expect(chainCheck).toMatchObject({ passed: false, outcome: 'not_established' });
+    expect(chainCheck.detail).toMatch(/reaches none of the keys/);
+    // A failed check still fails it under the same pin.
+    const over = load();
+    payload(over, 1)['redemptionsAllowed'] = 0;
+    expect(verifyPermitEvidence(over, { trustAnchors: [`sha256:${'0'.repeat(64)}`] })).toMatchObject({ verdict: 'failed', overall: 'inconsistent' });
+  });
+
+  it('fails an approver whose agent id is the requester subject, in any letter case', () => {
+    const exp = load();
+    (payload(exp, 0)['requestedBy'] as Record<string, unknown>)['subject'] = APPROVER_AGENT.toUpperCase();
+    const e = verifyPermitEvidence(exp)!;
+    expect(e.failedChecks).toContain('decider_is_separate');
+  });
+
+  describe('a tail nothing pins', () => {
+    // The approved permit as an export cut after its approval: the creation and approval entries alone.
+    const cut = (): RecordAuditExportInput => {
+      const exp = load();
+      exp.entries.splice(2);
+      exp.exportMetadata.totalEntries = 2;
+      delete (exp.exportMetadata as Record<string, unknown>)['checkpointEvidence'];
+      return exp;
+    };
+
+    it('gives no standing status, and says a later entry is not ruled out', () => {
+      const e = verifyPermitEvidence(cut())!;
+      expect(e.tail).toEqual({ pinned: false, by: null, lastPosition: 2 });
+      expect(e.status).toBeNull();
+      expect(e.lastEntryStatus).toBe('APPROVED');
+      const detail = e.checks.find((c) => c.name === 'no_redemption_after_end')!.detail;
+      expect(detail).toMatch(/holds no denial, revocation or expiry entry/);
+      expect(detail).toMatch(/a later entry is not ruled out/);
+      expect(detail).not.toMatch(/was not denied, revoked or expired/);
+    });
+
+    it('gives the status once the caller supplies the entry count, and fails the cut export under the true count', () => {
+      const pinned = verifyPermitEvidence(cut(), { expectedEntryCount: 2 })!;
+      expect(pinned.tail).toEqual({ pinned: true, by: 'expected_entry_count', lastPosition: 2 });
+      expect(pinned.status).toBe('APPROVED');
+      expect(pinned.checks.find((c) => c.name === 'no_redemption_after_end')!.detail).toBe('The permit was not denied, revoked or expired.');
+      expect(verifyPermitEvidence(cut(), { expectedEntryCount: 3 })).toMatchObject({ verdict: 'failed', valid: false });
+    });
+
+    it('gives the status of a permit an entry ended, pinned or not', () => {
+      const exp = cut();
+      exp.entries.push({ ...exp.entries[1]!, chainPosition: 3, entryType: 'PERMIT_REVOKED', payload: { actionDigest: payload(exp, 0)['actionDigest'], reason: 'withdrawn', newStatus: 'REVOKED' } });
+      const e = verifyPermitEvidence(exp)!;
+      expect(e.tail.pinned).toBe(false);
+      expect(e.status).toBe('REVOKED');
+    });
   });
 });

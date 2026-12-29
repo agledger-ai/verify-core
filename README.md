@@ -1314,20 +1314,38 @@ names:
 ```ts
 import { verifyPermitEvidence } from '@agledger/verify-core';
 
-const evidence = verifyPermitEvidence(exportDocument, { trustAnchors: ['sha256:<hex>'] });
+const evidence = verifyPermitEvidence(exportDocument, { trustAnchors: ['sha256:<hex>'], expectedEntryCount: 4 });
 if (evidence !== null) {
-  console.log(evidence.overall); // 'consistent' | 'inconsistent'
-  console.log(evidence.decision.actor, evidence.redemptions);
-  for (const check of evidence.checks) console.log(check.name, check.passed, check.detail);
+  console.log(evidence.verdict); // 'trusted' | 'unanchored' | 'unverifiable' | 'failed'
+  console.log(evidence.overall); // 'consistent' | 'inconsistent' | 'unproven'
+  console.log(evidence.status, evidence.decision.actor, evidence.redemptions);
+  for (const check of evidence.checks) console.log(check.name, check.outcome, check.detail);
 }
 ```
 
 It returns `null` for an export that is not a permit's.
 
+Report `evidence.verdict` and `evidence.valid` for a permit's export, in place
+of the chain's own. The verdict is `failed` when any check fails, including on
+a chain whose every signature verifies under the pinned key: a holder of the
+vault key can sign a redemption the approval did not cover, and the checks are
+what read it. When no check fails it is the chain's verdict, so an unmet pin
+reads `unanchored` with `overall: 'unproven'` and `chain_intact` at
+`outcome: 'not_established'`, the same as on any export.
+
+A chain cut from its end still verifies entry by entry, so an export that
+stops before a revocation reads like an approved permit. `evidence.tail.pinned`
+says whether something holds the last entry: `expectedEntryCount` (the number
+of entries the Server reports for the record), or an embedded checkpoint that
+verified and signs the last entry held. `status` is set when the tail is
+pinned or an entry ended the permit (denied, revoked, expired), and is `null`
+otherwise; `lastEntryStatus` is what the last entry in the export sets, with
+or without a pin.
+
 | Check | Fails when |
 |---|---|
-| `chain_intact` | `verifyAuditExport` does not verify the export. |
-| `decider_is_separate` | The approver is the agent that created the permit or the party `requestedBy` names, by agent id or by an OIDC identity the entries record, or approved with an admin key that names no person. |
+| `chain_intact` | `verifyAuditExport` reads the export `failed`. Reads `not_established` when a pin was not met or this host could not compute a signature. |
+| `decider_is_separate` | The approver is the agent that created the permit or the party `requestedBy` names, by agent id (`agentId`, or a `subject` that is the approver's agent id in any letter case) or by an OIDC identity the entries record, or approved with an admin key that names no person. |
 | `action_digest_consistent` | The creation entry's `criteria` do not hash to its `actionDigest`, or a later permit entry names another digest. |
 | `redemptions_within_approval` | A redemption has no approval before it, or its envelope signs a time more than 30 seconds past the approval's deadline. |
 | `redemption_numbers_complete` | The redemptions are not numbered 1 to n in order, two carry one `requestId`, or there are more than the approval allowed. |
@@ -1339,7 +1357,11 @@ stored redemption rows, which the Server's own route compares with the chain.
 `actionDigest(criteria)` returns the digest the Server puts on a permit:
 SHA-256, lowercase hex, over the RFC 8785 canonical form of `criteria`. Compute
 it over the action about to be performed and send it to
-`POST /v1/records/{id}/redeem`.
+`POST /v1/records/{id}/redeem`. The digest is taken over what
+`JSON.stringify(criteria)` sends, so a `Date` hashes as its ISO string and an
+`undefined` member is left out. A value JSON would send as something else
+(`NaN`, `Infinity`, a `BigInt`, a `Map`, a `Set`) throws a `TypeError` that
+names the member.
 
 ## Canonical failure taxonomy
 
