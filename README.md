@@ -1336,21 +1336,23 @@ reads `unanchored` with `overall: 'unproven'` and `chain_intact` at
 A chain cut from its end still verifies entry by entry, so an export that
 stops before a revocation reads like an approved permit. `evidence.tail.pinned`
 says whether something holds the last entry: an `expectedEntryCount` (the
-number of entries the Server reports for the record) that the export meets. A
-signed checkpoint does not: it shows the chain was at least that long, and
-entries written after it can be cut away under it. `status` is set when the tail is
-pinned or an entry ended the permit (denied, revoked, expired), and is `null`
-otherwise; `lastEntryStatus` is what the last entry in the export sets, with
-or without a pin.
+number of entries the Server reports for the record) that the export meets,
+on a chain `chain_intact` passes. A signed checkpoint does not: it shows the
+chain was at least that long, and entries written after it can be cut away
+under it. `status` is set when `chain_intact` passed and either the tail is
+pinned or an entry ended the permit (denied, revoked, expired, or redeemed for
+the last time), and is `null` otherwise. `lastEntryStatus` is what the last
+entry in the export sets, pinned or not, and is `null` too when `chain_intact`
+did not pass: a status is read from entries the chain proves.
 
 | Check | Fails when |
 |---|---|
 | `chain_intact` | `verifyAuditExport` reads the export `failed`. Reads `not_established` when a pin was not met or this host could not compute a signature. |
-| `decider_is_separate` | The approver is the agent that created the permit or the party `requestedBy` names, by agent id (`agentId`, or a `subject` that is the approver's agent id in any letter case) or by an OIDC identity the entries record, or approved with an admin key that names no person. |
+| `decider_is_separate` | The approver is the agent that created the permit or the party `requestedBy` names, by agent id (`agentId`, or a `subject` that is the approver's agent id in any letter case) or by an OIDC identity the entries record, or approved with an admin key that names no person. Also when the creation entry names no creator, or the approval no actor, to compare. |
 | `action_digest_consistent` | The creation entry's `criteria` do not hash to its `actionDigest`, or a later permit entry names another digest. |
 | `redemptions_within_approval` | A redemption has no approval before it, or its envelope signs a time more than 30 seconds past the approval's deadline. |
 | `redemption_numbers_complete` | The redemptions are not numbered 1 to n in order, two carry one `requestId`, or there are more than the approval allowed. |
-| `no_redemption_after_end` | A redemption follows the entry that denied, revoked or expired the permit. |
+| `no_redemption_after_end` | A redemption or an approval follows the entry that ended the permit: its denial, revocation or expiry, or the redemption that used its last use. |
 
 `notChecked` lists what the export cannot show, such as the record row and the
 stored redemption rows, which the Server's own route compares with the chain.
@@ -1359,10 +1361,10 @@ stored redemption rows, which the Server's own route compares with the chain.
 SHA-256, lowercase hex, over the RFC 8785 canonical form of `criteria`. Compute
 it over the action about to be performed and send it to
 `POST /v1/records/{id}/redeem`. The digest is taken over what
-`JSON.stringify(criteria)` sends, so a `Date` hashes as its ISO string and an
-`undefined` member is left out. A value JSON would send as something else
-(`NaN`, `Infinity`, a `BigInt`, a `Map`, a `Set`) throws a `TypeError` that
-names the member.
+`JSON.stringify(criteria)` sends, read back from that text: a `Date` hashes as
+its ISO string, `NaN` and a hole in an array as `null`, and an `undefined`
+member is left out, so the digest is of the body the Server receives. Criteria
+JSON cannot send (a `BigInt`, a cycle) throw a `TypeError`.
 
 ## Canonical failure taxonomy
 

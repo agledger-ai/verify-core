@@ -56,10 +56,10 @@ export interface PermitEvidenceCheck {
  */
 export interface PermitEvidenceTail {
   /**
-   * True when the caller gave `expectedEntryCount` and the export holds
-   * exactly that many entries. A signed checkpoint does not pin the tail: it
-   * shows the chain was at least that long when it was signed, and entries
-   * written after it can be cut away under it.
+   * True when `chain_intact` passed, the caller gave `expectedEntryCount` and
+   * the export holds exactly that many entries. A signed checkpoint does not
+   * pin the tail: it shows the chain was at least that long when it was
+   * signed, and entries written after it can be cut away under it.
    */
   pinned: boolean;
   by: 'expected_entry_count' | null;
@@ -102,13 +102,14 @@ export interface PermitEvidence {
   /** The names of the checks that failed, in report order. */
   failedChecks: PermitEvidenceCheckName[];
   /**
-   * The permit's display status, when the export establishes it: an entry
-   * ended the permit (denied, revoked, expired; the status is that entry's),
-   * or the tail is pinned and the last entry's status therefore stands. Null
-   * otherwise.
+   * The permit's display status, when the export establishes it:
+   * `chain_intact` passed, and either an entry ended the permit (denied,
+   * revoked, expired, or redeemed for the last time; the status is that
+   * entry's) or the tail is pinned and the last entry's status therefore
+   * stands. Null otherwise.
    */
   status: string | null;
-  /** The display status the last entry in this export sets, or null when no entry names one. With an unpinned tail a later entry is not ruled out. */
+  /** The display status the last entry in this export sets, or null when no entry names one or `chain_intact` did not pass. With an unpinned tail a later entry is not ruled out. */
   lastEntryStatus: string | null;
   tail: PermitEvidenceTail;
   actionDigest: string | null;
@@ -141,11 +142,11 @@ export interface PermitEvidence {
 
 type Entry = RecordAuditExportInput['entries'][number];
 type Verdict = [passed: boolean, detail: string];
-/** A caller-supplied count that the export meets pins the tail. Nothing in the export does: its counts are unsigned, and its checkpoint is a floor. */
-function tailOf(entries: readonly Entry[], options: VerifyExportOptions): PermitEvidenceTail {
+/** A caller-supplied count that an intact chain meets pins the tail. Nothing in the export does: its counts are unsigned, and its checkpoint is a floor. */
+function tailOf(entries: readonly Entry[], options: VerifyExportOptions, intact: boolean): PermitEvidenceTail {
   const last = entries.at(-1);
   const lastPosition = last === undefined ? null : positionOf(last);
-  return options.expectedEntryCount !== undefined && options.expectedEntryCount === entries.length
+  return intact && options.expectedEntryCount !== undefined && options.expectedEntryCount === entries.length
     ? { pinned: true, by: 'expected_entry_count', lastPosition }
     : { pinned: false, by: null, lastPosition };
 }
@@ -163,36 +164,21 @@ const positionOf = (e: Entry): number => e.chainPosition ?? e.position ?? 0;
 const payloadOf = (e: Entry | undefined): Record<string, unknown> => (isRecord(e?.payload) ? e.payload : {});
 
 /**
- * The JSON value `JSON.stringify` puts on the wire for `value`, or a
- * TypeError naming the member that JSON would send as something else: a
- * non-finite number or a function in an array (sent as `null`), a `Map` or
- * `Set` (sent as `{}`), a `BigInt` (not sent at all). An object with a
- * `toJSON` method, such as a `Date`, is read through it, and an `undefined`
- * member is dropped, as on the wire.
+ * The JSON value `JSON.stringify` puts on the wire for `criteria`, read back
+ * from the text itself, so every rule JSON has (`toJSON`, boxed values, holes
+ * in an array, `undefined` members) is applied by the serializer that sends
+ * the body and by nothing else.
  */
-function wireJson(value: unknown, path: string, inArray: boolean): unknown {
-  const refuse = (what: string): never => {
-    throw new TypeError(`actionDigest: ${path} is ${what}, which JSON does not carry as written. Give the value the create call sends.`);
-  };
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : refuse(String(value));
-  if (typeof value === 'bigint') return refuse('a BigInt');
-  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
-    return inArray ? refuse(value === undefined ? 'undefined in an array' : `a ${typeof value} in an array`) : undefined;
+function wireJson(criteria: Record<string, unknown>): unknown {
+  let sent: string | undefined;
+  try {
+    sent = JSON.stringify(criteria);
+  } catch (err) {
+    throw new TypeError(`actionDigest: criteria cannot be sent as JSON (${err instanceof Error ? err.message : String(err)}).`, { cause: err });
   }
-  // JSON writes a boxed primitive as the primitive.
-  if (value instanceof Number || value instanceof String || value instanceof Boolean) return wireJson(value.valueOf(), path, inArray);
-  const withToJson = value as { toJSON?: unknown };
-  if (typeof withToJson.toJSON === 'function') return wireJson((withToJson.toJSON as () => unknown).call(value), path, inArray);
-  if (value instanceof Map || value instanceof Set) return refuse(value instanceof Map ? 'a Map' : 'a Set');
-  if (Array.isArray(value)) return value.map((v, i) => wireJson(v, `${path}[${i}]`, true));
-  // No prototype, so a member named `__proto__` is kept as the member it is on the wire.
-  const out = Object.create(null) as Record<string, unknown>;
-  for (const [k, v] of Object.entries(value)) {
-    const sent = wireJson(v, `${path}.${k}`, false);
-    if (sent !== undefined) out[k] = sent;
-  }
-  return out;
+  const wire: unknown = sent === undefined ? undefined : JSON.parse(sent);
+  if (!isRecord(wire)) throw new TypeError('actionDigest: criteria must be sent as a JSON object.');
+  return wire;
 }
 
 /**
@@ -202,12 +188,13 @@ function wireJson(value: unknown, path: string, inArray: boolean): unknown {
  * for the action about to be performed.
  *
  * The digest is taken over what `JSON.stringify(criteria)` sends, so a `Date`
- * hashes as its ISO string. A value JSON would send as something else (`NaN`,
- * `Infinity`, a `BigInt`, a `Map`, a `Set`) throws a TypeError naming it.
+ * hashes as its ISO string, `NaN` and a hole in an array as `null`, and an
+ * `undefined` member not at all: the digest is of the body the Server
+ * receives. A value JSON cannot send (a `BigInt`, a cycle) throws a TypeError.
  */
 export function actionDigest(criteria: Record<string, unknown>): string {
   if (!isRecord(criteria)) throw new TypeError('actionDigest: criteria must be a JSON object.');
-  return createHash('sha256').update(canonicalizeJson(wireJson(criteria, 'criteria', false))).digest('hex');
+  return createHash('sha256').update(canonicalizeJson(wireJson(criteria))).digest('hex');
 }
 
 function envelopeOf(entry: Entry): Uint8Array {
@@ -253,6 +240,11 @@ function readChain(entries: readonly Entry[]) {
     redeemed: entries.filter((e) => e.entryType === 'PERMIT_REDEEMED'),
   };
 }
+/** The redemption that used the last use the approval allowed, after which the Server takes no call on the permit. */
+function exhaustedBy({ approved, redeemed }: PermitChain): Entry | undefined {
+  const allowed = integer(payloadOf(approved)['redemptionsAllowed']);
+  return allowed === null ? undefined : redeemed.find((e) => integer(payloadOf(e)['redemptionNumber']) === allowed);
+}
 type PermitChain = ReturnType<typeof readChain>;
 
 function chainIntact(chain: VerifyExportResult, total: number): Verdict {
@@ -293,6 +285,9 @@ function deciderIsSeparate({ created, approved, denied }: PermitChain): Verdict 
     return [false, 'The approval entry names no actor to compare with the party that asked.'];
   }
   const creatorId = text(payloadOf(created)['principalAgentId'])?.toLowerCase() ?? null;
+  if (creatorId === null && credentialIdentity(created) === null) {
+    return [false, 'The creation entry names no creator to compare the approver with.'];
+  }
   if ((creatorId !== null && creatorId === approverId) || identities.some((id) => sameIdentity(id, credentialIdentity(created)))) {
     return [false, 'The approval was made by the agent that created the permit, or by the identity its creation entry records.'];
   }
@@ -313,7 +308,7 @@ function actionDigestConsistent(entries: readonly Entry[], { created }: PermitCh
   if (!created || digest === null || !isRecord(criteria) || actionDigest(criteria) !== digest) {
     return [false, 'The creation entry does not sign an `actionDigest` over `criteria` that hash to it.'];
   }
-  const others = entries.filter((e) => e.entryType?.startsWith('PERMIT_'));
+  const others = entries.filter((e) => typeof e.entryType === 'string' && e.entryType.startsWith('PERMIT_'));
   const wrong = others.filter((e) => payloadOf(e)['actionDigest'] !== digest).map(positionOf);
   return wrong.length === 0
     ? [true, `The digest recomputed from \`criteria\` is the one on the creation entry and ${count(others.length, 'later permit entry', 'later permit entries')}.`]
@@ -352,23 +347,28 @@ function redemptionNumbersComplete({ approved, redeemed }: PermitChain): Verdict
     : [false, `The permit has ${count(used, 'redemption')}, and its approval allowed ${allowed}.`];
 }
 
-const endOf = ({ denied, revoked, expired }: PermitChain): Entry | undefined =>
-  [denied, revoked, expired].filter((e): e is Entry => e !== undefined).sort((a, b) => positionOf(a) - positionOf(b))[0];
+/** The entry after which the permit takes nothing more: a denial, revocation or expiry, or the redemption that used its last use. */
+const endOf = (read: PermitChain): Entry | undefined =>
+  [read.denied, read.revoked, read.expired, exhaustedBy(read)].filter((e): e is Entry => e !== undefined).sort((a, b) => positionOf(a) - positionOf(b))[0];
 
-function noRedemptionAfterEnd(read: PermitChain, tail: PermitEvidenceTail): Verdict {
+function noRedemptionAfterEnd(read: PermitChain, tail: PermitEvidenceTail, entries: number, expected: number | undefined): Verdict {
   const { redeemed } = read;
   const end = endOf(read);
   if (!end) {
-    return tail.pinned
-      ? [true, 'The permit was not denied, revoked or expired.']
-      : [true, 'This export holds no denial, revocation or expiry entry. Nothing pins its last entry, so a later entry is not ruled out: a checkpoint shows the chain was at least that long, not that it ends there. Verify with expectedEntryCount set to the number of entries the Server reports for this record.'];
+    if (tail.pinned) return [true, 'The permit was not denied, revoked, expired or used up.'];
+    const open = 'This export holds no entry that ends the permit (a denial, a revocation, an expiry or its last redemption), and nothing holds its last entry to the chain\'s, so a later entry is not ruled out: a checkpoint shows the chain was at least that long, not that it ends there.';
+    return expected === undefined
+      ? [true, `${open} Verify with expectedEntryCount set to the number of entries the Server reports for this record.`]
+      : expected === entries
+        ? [true, `${open} The count given is met, and holds nothing while the chain under it is not established.`]
+        : [true, `${open} The export holds ${count(entries, 'entry', 'entries')} where expectedEntryCount is ${expected}.`];
   }
   const after = redeemed.filter((e) => positionOf(e) > positionOf(end)).map(positionOf);
   if (after.length > 0) return [false, `Chain ${at(after)} redeem the permit after entry ${positionOf(end)} ended it.`];
   // An ended permit stays ended: an approval written after the end is not one the Server gives.
   const approvedAfter = read.approvals.filter((e) => positionOf(e) > positionOf(end)).map(positionOf);
   return approvedAfter.length === 0
-    ? [true, `Nothing was redeemed after chain entry ${positionOf(end)} ended the permit.`]
+    ? [true, `Nothing was redeemed or approved after chain entry ${positionOf(end)} ended the permit.`]
     : [false, `Chain ${at(approvedAfter)} approve the permit after entry ${positionOf(end)} ended it.`];
 }
 
@@ -394,22 +394,24 @@ export function verifyPermitEvidence(exportData: RecordAuditExportInput, options
   const signed = payloadOf(created);
   const decided = approved ?? denied;
 
-  const tail = tailOf(entries, options);
+  const intact = chainIntact(chain, entries.length);
+  const tail = tailOf(entries, options, intact[0]);
   const verdicts: Record<PermitEvidenceCheckName, Verdict> = {
-    chain_intact: chainIntact(chain, entries.length),
+    chain_intact: intact,
     decider_is_separate: deciderIsSeparate(read),
     action_digest_consistent: actionDigestConsistent(entries, read),
     redemptions_within_approval: redemptionsWithinApproval(read),
     redemption_numbers_complete: redemptionNumbersComplete(read),
-    no_redemption_after_end: noRedemptionAfterEnd(read, tail),
+    no_redemption_after_end: noRedemptionAfterEnd(read, tail, entries.length, options.expectedEntryCount),
   };
   const outcomeOf = (name: PermitEvidenceCheckName, passed: boolean): PermitEvidenceCheck['outcome'] =>
     passed ? 'passed' : name === 'chain_intact' && chain.verdict !== 'failed' ? 'not_established' : 'failed';
   const checks = PERMIT_EVIDENCE_CHECKS.map((name) => ({ name, passed: verdicts[name][0], outcome: outcomeOf(name, verdicts[name][0]), detail: verdicts[name][1] }));
   const failedChecks = checks.filter((c) => c.outcome === 'failed').map((c) => c.name);
   const statusOf = (e: Entry): string | null => text(payloadOf(e)['newStatus']) ?? text(payloadOf(e)['status']);
-  const lastStatus = entries.map(statusOf).findLast((s) => s !== null) ?? null;
-  const ended = endOf(read);
+  // An entry's status is read off its payload, which is the signed one only when the chain verifies.
+  const lastStatus = intact[0] ? entries.map(statusOf).findLast((s) => s !== null) ?? null : null;
+  const ended = intact[0] ? endOf(read) : undefined;
   const iso = (v: unknown): string | null => {
     const ms = instantMs(v);
     return ms === null ? null : new Date(ms).toISOString();
