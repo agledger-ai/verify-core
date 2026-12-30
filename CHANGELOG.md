@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [4.1.0] - 2026-12-24
 
+Reads the exports and dumps of AGLedger Server 4.2.0. A permit's entries appear only in the output of a 4.2.0 Server; everything else verifies as under 4.0.1.
+
 ### Added
 
 - `verifyPermitEvidence` reads a permit off its record audit export (who asked, who decided, every use) and runs the checks the Server's permit-evidence route runs, under the same names. `isPermitExport` says whether an export is a permit's.

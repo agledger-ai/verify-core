@@ -1301,7 +1301,7 @@ value is: `org-read-checkpoint`, `org-read-checkpoints`, `org-read-proof`,
 ## Permits
 
 A permit is a record whose `criteria` is one proposed action, approved before
-the action runs and then redeemed. Its audit export holds a `RECORD_CREATED`
+the action runs and then redeemed. A Server 4.2.0 or later writes them. Its audit export holds a `RECORD_CREATED`
 entry and `PERMIT_APPROVED`, `PERMIT_DENIED`, `PERMIT_REVOKED` and
 `PERMIT_REDEEMED` entries, which `verifyAuditExport` verifies like any others.
 
